@@ -124,4 +124,19 @@ describe("ProjectBuilds tabs", () => {
       ).toBe(true),
     );
   });
+
+  it("calls onNotFound without crashing when loading the project returns 404", async () => {
+    const load = vi
+      .fn()
+      .mockRejectedValue(
+        Object.assign(new Error("Not found"), { status: 404 }),
+      );
+    const onNotFound = vi.fn();
+
+    render(
+      <ProjectBuilds name="missing" load={load} onNotFound={onNotFound} />,
+    );
+
+    await waitFor(() => expect(onNotFound).toHaveBeenCalledTimes(1));
+  });
 });

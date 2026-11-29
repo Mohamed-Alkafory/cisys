@@ -153,6 +153,10 @@ export default function ProjectBuilds({
     );
   }
 
+  if (page === null) {
+    return null;
+  }
+
   const { project, builds } = page;
   // While the branches load, or while a branch-filtered fetch is in flight, do not show the previous
   // unfiltered builds. Otherwise a build from another branch flashes on screen and then disappears.
