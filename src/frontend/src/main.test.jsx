@@ -368,3 +368,18 @@ describe("audit navigation", () => {
     ).toBe("page");
   });
 });
+
+describe("signed-in home statistics", () => {
+  it("loads public statistics when opening /home directly while signed in", async () => {
+    keycloakMock.init.mockResolvedValue(true);
+    goTo("/home");
+    render(<App />);
+
+    expect(await screen.findByText("Public projects", {}, FIND)).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.some(([input]) =>
+        String(input).endsWith("/api/stats/public"),
+      ),
+    ).toBe(true);
+  });
+});

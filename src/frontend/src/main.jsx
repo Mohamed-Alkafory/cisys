@@ -296,6 +296,12 @@ function AppPage() {
       .catch(() => showPublic());
   }, [loadPublicStats]);
 
+  useEffect(() => {
+    if (mode === "app" && ready && page === "home") {
+      void loadPublicStats();
+    }
+  }, [mode, ready, page, loadPublicStats]);
+
   // Leaving a page, Back included, waits for an added project and asks about unsaved settings.
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
