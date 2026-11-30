@@ -15,20 +15,32 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "./components/ui/tabs";
  * frame with an empty sandbox, so it cannot run scripts or reach the page.
  */
 export default function BuildReports({ name, buildId, load }) {
-  const [reports, setReports] = useState([]);
-  const [error, setError] = useState("");
+  const [state, setState] = useState({ base: "", reports: [], error: "" });
+  const base = `/project-pages/${encodeURIComponent(name)}/builds/${buildId}/reports`;
 
   useEffect(() => {
     let live = true;
-    load(`/project-pages/${encodeURIComponent(name)}/builds/${buildId}/reports`)
-      .then((r) => live && setReports(Array.isArray(r) ? r : []))
-      .catch(
-        (e) => live && setError(e.message || "Unable to load the reports."),
-      );
+    load(base)
+      .then(
+        (r) =>
+          live &&
+          setState({ base, reports: Array.isArray(r) ? r : [], error: "" }),
+      )
+      .catch((e) => {
+        if (!live) return;
+        setState({
+          base,
+          reports: [],
+          error: e.message || "Unable to load the reports.",
+        });
+      });
     return () => {
       live = false;
     };
-  }, [load, name, buildId]);
+  }, [load, base]);
+
+  const reports = state.base === base ? state.reports : [];
+  const error = state.base === base ? state.error : "";
 
   if (error) {
     return <p role="alert">{error}</p>;

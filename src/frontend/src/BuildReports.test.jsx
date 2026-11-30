@@ -60,4 +60,56 @@ describe("BuildReports", () => {
       screen.getByText("The report was cut at its size limit."),
     ).toBeTruthy();
   });
+
+  it("clears previous reports and errors when switching builds", async () => {
+    const list = [
+      {
+        type: "list",
+        name: "List",
+        format: "TEXT",
+        content: "README.md",
+        truncated: false,
+      },
+    ];
+    let resolveSecond;
+    const load = vi.fn((path) => {
+      if (path === "/project-pages/p/builds/1/reports") {
+        return Promise.resolve(list);
+      }
+      if (path === "/project-pages/p/builds/2/reports") {
+        return new Promise((resolve) => {
+          resolveSecond = resolve;
+        });
+      }
+      if (path === "/project-pages/p/builds/3/reports") {
+        return Promise.reject(
+          Object.assign(new Error("Server error"), { status: 500 }),
+        );
+      }
+      return Promise.resolve([]);
+    });
+
+    const { rerender } = render(
+      <BuildReports name="p" buildId={1} load={load} />,
+    );
+    expect(await screen.findByRole("tab", { name: "List" })).toBeTruthy();
+
+    rerender(<BuildReports name="p" buildId={2} load={load} />);
+    expect(screen.queryByRole("tab", { name: "List" })).toBeNull();
+
+    resolveSecond([]);
+    await waitFor(() =>
+      expect(load).toHaveBeenCalledWith("/project-pages/p/builds/2/reports"),
+    );
+    expect(screen.queryByRole("tab", { name: "List" })).toBeNull();
+
+    rerender(<BuildReports name="p" buildId={3} load={load} />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+
+    rerender(<BuildReports name="p" buildId={4} load={load} />);
+    await waitFor(() =>
+      expect(load).toHaveBeenCalledWith("/project-pages/p/builds/4/reports"),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });
