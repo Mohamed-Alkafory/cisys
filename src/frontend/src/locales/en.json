@@ -21,6 +21,7 @@
     "teams": "Teams",
     "audit": "Audit",
     "queue": "Queue",
+    "builders": "Builders",
     "reports": "Reports",
     "settings": "Settings",
     "toggleDarkMode": "Toggle dark mode",
@@ -50,6 +51,7 @@
       "users": "Users",
       "audit": "Audit",
       "queue": "Queue",
+      "builders": "Builders",
       "reports": "Reports",
       "settings": "Settings",
       "articles": "Articles",
@@ -294,5 +296,91 @@
     "loadMore": "Load more",
     "loading": "Loading older builds…",
     "loadFailed": "Unable to load older builds."
+  },
+  "builders": {
+    "title": "Builders",
+    "summary": "{{online}} online · {{offline}} offline · {{pending}} pending · {{draining}} draining · {{revoked}} revoked",
+    "local": "Local",
+    "localDescription": "Runs builds on this server",
+    "usage": "{{running}} / {{slots}}",
+    "agentVersion": "agent {{version}}",
+    "versionUnknown": "agent version unknown",
+    "lastSeen": "last seen {{time}}",
+    "neverSeen": "never seen",
+    "loading": "Loading builders…",
+    "loadError": "Unable to load builders.",
+    "add": "Add builder",
+    "actions": {
+      "drain": {
+        "label": "Drain",
+        "verb": "drain",
+        "title": "Drain builder",
+        "message": "Running builds will finish, but this builder will claim no new work. Draining cannot be undone from this page."
+      },
+      "revoke": {
+        "label": "Revoke",
+        "verb": "revoke",
+        "title": "Revoke builder",
+        "message": "The credential is cleared and the builder's running builds fail. This cannot be undone."
+      },
+      "delete": {
+        "label": "Delete",
+        "verb": "delete",
+        "title": "Delete builder",
+        "message": "Delete this builder permanently?"
+      }
+    },
+    "named": {
+      "drain": "Drain {{name}}",
+      "revoke": "Revoke {{name}}",
+      "delete": "Delete {{name}}"
+    },
+    "deleteRunning": "A builder with running builds cannot be deleted",
+    "create": {
+      "name": "Name",
+      "nameRequired": "A builder name is required",
+      "namePlaceholder": "builder-1",
+      "slots": "Slots",
+      "slotsRange": "Slots must be between 1 and 256",
+      "failed": "Unable to create the builder.",
+      "created": "Created builder {{name}}."
+    },
+    "enrol": {
+      "title": "Enrol {{name}}",
+      "description": "This token is shown once. It expires in 24 hours and can be used by one agent only.",
+      "token": "Enrolment token",
+      "hint": "Exchange it on the builder host, then write the returned credential to a mode-600 file. The credential must never be pasted into this page.",
+      "copy": "Copy token",
+      "copied": "Copied",
+      "copyFailed": "Unable to copy the token.",
+      "done": "Done"
+    },
+    "addDialog": {
+      "title": "Add builder",
+      "description": "The agent claims builds from this server. It needs the enrolment token that is issued after creation.",
+      "cancel": "Cancel",
+      "submit": "Create builder"
+    },
+    "notices": {
+      "drain": "{{name}} draining.",
+      "revoke": "{{name}} revoked.",
+      "delete": "{{name}} deleted."
+    },
+    "actionFailed": "Unable to {{action}} the builder."
+  },
+  "builds": {
+    "location": "Location",
+    "builder": "Builder",
+    "notAssignedYet": "Not assigned yet",
+    "failureReason": "Failure reason",
+    "waitingForRemote": "Waiting for a remote builder to claim this build.",
+    "waitingForRemoteShort": "Waiting for a remote builder",
+    "buildLocation": "Build location",
+    "local": "Local",
+    "remote": "Remote",
+    "buildLocationHelp": "Remote builds wait for an enrolled builder. Pull request builds always run locally, and existing builds keep the location they started with.",
+    "remoteWithBuilder": "remote · {{builder}}",
+    "remoteWaiting": "remote · waiting for a builder",
+    "remoteLabel": "remote"
   }
 }

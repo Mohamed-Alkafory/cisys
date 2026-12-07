@@ -42,7 +42,16 @@ class AuditCoverageTest {
           "ai.mnemosyne.cisys.BuildCommentResource#delete",
           "ai.mnemosyne.cisys.NotificationPreferenceResource#update",
           // Validation uses a POST body and makes no persistent changes.
-          "ai.mnemosyne.cisys.WorkflowValidationResource#validate");
+          "ai.mnemosyne.cisys.WorkflowValidationResource#validate",
+          // High-frequency builder liveness calls; recording every heartbeat/lease would flood the
+          // audit log. State-changing builder calls (claim/started/complete/release) are audited.
+          "ai.mnemosyne.cisys.BuilderResource#heartbeat",
+          "ai.mnemosyne.cisys.BuilderResource#lease",
+          // Log chunks arrive often; the completion audit and the log.incomplete event cover the
+          // security-relevant outcomes.
+          "ai.mnemosyne.cisys.BuilderResource#log",
+          // Artifact bytes are stored best-effort; completion carries the result.
+          "ai.mnemosyne.cisys.BuilderResource#artifacts");
 
   @Test
   void everyMutatingEndpointIsAuditedOrAllowlisted() throws Exception {

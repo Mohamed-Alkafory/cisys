@@ -7,6 +7,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
   ChevronDown,
@@ -32,10 +33,12 @@ import BuildArtifacts from "./BuildArtifacts";
 import { BuildLogPanel } from "./BuildLogView";
 import {
   duration,
+  locationLabel,
   pullRequestKind,
   pullRequestLabel,
   startedAt,
   triggerLabel,
+  waitingForRemoteBuilder,
 } from "./build-format";
 import { formatDateTime } from "./i18n";
 
@@ -89,6 +92,7 @@ export default function ProjectBuild({
   onOpenBuild,
   onNotFound,
 }) {
+  const { t } = useTranslation();
   // undefined while loading.
   const [build, setBuild] = useState(undefined);
   const buildRef = useRef(undefined);
@@ -289,6 +293,11 @@ export default function ProjectBuild({
           {error}
         </div>
       )}
+      {waitingForRemoteBuilder(build) && (
+        <div className="success-message" role="status">
+          {t("builds.waitingForRemote")}
+        </div>
+      )}
       <Card className="project-card">
         <CardHeader>
           <CardTitle className="build-title">
@@ -310,6 +319,25 @@ export default function ProjectBuild({
               <>
                 <dt>Trigger actor</dt>
                 <dd>{build.triggerActor}</dd>
+              </>
+            )}
+            <dt>{t("builds.location")}</dt>
+            <dd>{locationLabel(build.location)}</dd>
+            {build.location === "REMOTE" && (
+              <>
+                <dt>{t("builds.builder")}</dt>
+                <dd>
+                  {build.builderDisplayName ||
+                    (build.status === "QUEUED"
+                      ? t("builds.notAssignedYet")
+                      : "—")}
+                </dd>
+              </>
+            )}
+            {build.failureReason && (
+              <>
+                <dt>{t("builds.failureReason")}</dt>
+                <dd>{build.failureReason}</dd>
               </>
             )}
             {build.pullRequest != null && (
