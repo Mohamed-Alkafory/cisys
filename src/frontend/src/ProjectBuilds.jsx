@@ -27,10 +27,12 @@ import ProjectCommits from "./ProjectCommits";
 import {
   buildPath,
   duration,
+  locationLabel,
   pullRequestLabel,
   shortRevision,
   startedAt,
   triggerLabel,
+  waitingForRemoteBuilder,
 } from "./build-format";
 
 function WorkflowValidationStatus({ pending, result, error }) {
@@ -483,6 +485,7 @@ export default function ProjectBuilds({
                           <th scope="col">Branch</th>
                           <th scope="col">Commit</th>
                           <th scope="col">Trigger</th>
+                          <th scope="col">{t("builds.location")}</th>
                           <th scope="col">Started</th>
                           <th scope="col">Duration</th>
                         </tr>
@@ -550,6 +553,15 @@ export default function ProjectBuilds({
                             </td>
                             <td className="build-meta">
                               {triggerLabel(b.trigger, b.pullRequestProvider)}
+                            </td>
+                            <td className="build-meta">
+                              {locationLabel(b.location)}
+                              {waitingForRemoteBuilder(b) && (
+                                <span className="build-meta">
+                                  {" "}
+                                  {t("builds.waitingForRemoteShort")}
+                                </span>
+                              )}
                             </td>
                             <td className="build-meta">{startedAt(b)}</td>
                             <td className="build-meta">{duration(b)}</td>

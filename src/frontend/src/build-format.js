@@ -6,7 +6,7 @@
  *   OF THE PROGRAM CONSTITUTES RECIPIENT'S ACCEPTANCE OF THIS AGREEMENT.
  */
 
-import { formatDateTime } from "./i18n";
+import i18n, { formatDateTime } from "./i18n";
 
 /** Segment used in build URLs when the build has no branch. Git branch names cannot contain "~". */
 const NO_BRANCH = "~";
@@ -70,4 +70,16 @@ export function triggerLabel(trigger, provider) {
 
 export function startedAt(build) {
   return build.startedAt ? formatDateTime(build.startedAt) : "Not started";
+}
+
+/** Where a build ran: remote builders are opt-in per project, local is the default. */
+export function locationLabel(location) {
+  return location === "REMOTE"
+    ? i18n.t("builds.remote")
+    : i18n.t("builds.local");
+}
+
+/** A REMOTE build stays QUEUED until a builder claims it. */
+export function waitingForRemoteBuilder(build) {
+  return build?.location === "REMOTE" && build?.status === "QUEUED";
 }

@@ -46,6 +46,15 @@ public class BuildArtifacts {
 
   @Inject DataSource dataSource;
 
+  /** A build already has its one artifact archive; a repeated upload must not add more. */
+  static final class AlreadyStored extends RuntimeException {}
+
+  /** The build is not a running build owned by this builder. */
+  static final class NotFound extends RuntimeException {}
+
+  /** The build belongs to this builder, but another agent session owns it. */
+  static final class SessionMismatch extends RuntimeException {}
+
   /** One stored file. */
   public record Info(Long id, String name, String path, long size, String sha256) {}
 
@@ -60,11 +69,47 @@ public class BuildArtifacts {
       long maxBytes,
       int maxFiles,
       Consumer<String> log) {
+    return store(buildId, null, null, listed, archive, maxBytes, maxFiles, log);
+  }
+
+  /**
+   * Stores the archive only when the build is still a running remote build owned by this builder
+   * and session. The final update rechecks ownership under the row lock, so a concurrent completion
+   * or session takeover rolls the inserted files back.
+   */
+  ArtifactArchive.Result storeOwned(
+      long buildId,
+      long builderId,
+      String session,
+      List<Workflow.Artifact> listed,
+      InputStream archive,
+      long maxBytes,
+      int maxFiles,
+      Consumer<String> log) {
+    return store(buildId, builderId, session, listed, archive, maxBytes, maxFiles, log);
+  }
+
+  private ArtifactArchive.Result store(
+      long buildId,
+      Long builderId,
+      String session,
+      List<Workflow.Artifact> listed,
+      InputStream archive,
+      long maxBytes,
+      int maxFiles,
+      Consumer<String> log) {
     List<Pattern> patterns = listed.stream().map(a -> pattern(a.path())).toList();
     return QuarkusTransaction.requiringNew()
         .timeout(STORE_TIMEOUT_SECONDS)
         .call(() -> {
           try (Connection c = dataSource.getConnection()) {
+            lockBuild(c, buildId);
+            if (builderId != null) {
+              checkOwned(c, buildId, builderId, session);
+            }
+            if (artifactCount(c, buildId) > 0) {
+              throw new AlreadyStored();
+            }
             LargeObjectManager lom = largeObjects(c);
             Instant now = Instant.now();
             ArtifactArchive.Result r =
@@ -81,11 +126,25 @@ public class BuildArtifacts {
                       }
                     },
                     log);
-            try (PreparedStatement s =
-                c.prepareStatement("update build set artifactstruncated = ? where id = ?")) {
+            String update =
+                builderId == null
+                    ? "update build set artifactstruncated = ? where id = ?"
+                    : "update build set artifactstruncated = ? where id = ? and ownerid = ?"
+                        + " and ownersession = ? and location = 'REMOTE' and status = 'RUNNING'";
+            try (PreparedStatement s = c.prepareStatement(update)) {
               s.setBoolean(1, r.truncated());
               s.setLong(2, buildId);
-              s.executeUpdate();
+              if (builderId != null) {
+                s.setLong(3, builderId);
+                s.setString(4, session);
+              }
+              int updated = s.executeUpdate();
+              if (builderId != null && updated != 1) {
+                // Reclassify the race: the build may have finished, been cancelled, or moved to a
+                // new session while the upload was read. The exception rolls the files back.
+                checkOwned(c, buildId, builderId, session);
+                throw new NotFound();
+              }
             }
             return r;
           }
@@ -124,6 +183,54 @@ public class BuildArtifacts {
       p.setLength(p.length() - "[^/]*".length());
     }
     return Pattern.compile(p + "(/.*)?");
+  }
+
+  /**
+   * Serializes the one-artifact-archive check for a build without locking the build row, so a slow
+   * upload cannot block completion or the reaper.
+   */
+  private static void lockBuild(Connection c, long buildId) throws SQLException {
+    try (PreparedStatement s = c.prepareStatement("select pg_advisory_xact_lock(?)")) {
+      s.setLong(1, buildId);
+      s.execute();
+    }
+  }
+
+  private static void checkOwned(Connection c, long buildId, long builderId, String session)
+      throws SQLException {
+    try (PreparedStatement s =
+        c.prepareStatement(
+            "select ownerid, ownersession, status, location from build where id = ?")) {
+      s.setLong(1, buildId);
+      try (ResultSet r = s.executeQuery()) {
+        if (!r.next()) {
+          throw new NotFound();
+        }
+        Object owner = r.getObject(1);
+        String ownerSession = r.getString(2);
+        String status = r.getString(3);
+        String location = r.getString(4);
+        if (!"RUNNING".equals(status)
+            || !"REMOTE".equals(location)
+            || owner == null
+            || ((Number) owner).longValue() != builderId) {
+          throw new NotFound();
+        }
+        if (session == null || !session.equals(ownerSession)) {
+          throw new SessionMismatch();
+        }
+      }
+    }
+  }
+
+  private static long artifactCount(Connection c, long buildId) throws SQLException {
+    try (PreparedStatement s =
+        c.prepareStatement("select count(*) from buildartifact where buildid = ?")) {
+      s.setLong(1, buildId);
+      try (ResultSet r = s.executeQuery()) {
+        return r.next() ? r.getLong(1) : 0;
+      }
+    }
   }
 
   private static void insert(

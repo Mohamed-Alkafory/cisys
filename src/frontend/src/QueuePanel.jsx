@@ -7,12 +7,13 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ListOrdered, X } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 import PageHeader from "./components/layout/PageHeader";
-import { buildPath } from "./build-format";
+import { buildPath, locationLabel } from "./build-format";
 
 const REFRESH_MS = 5000;
 
@@ -27,6 +28,7 @@ function elapsed(from, now) {
 }
 
 export default function QueuePanel({ api, onOpenBuild }) {
+  const { t } = useTranslation();
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -102,6 +104,16 @@ export default function QueuePanel({ api, onOpenBuild }) {
   function row(entry) {
     const isQueued = entry.status === "QUEUED";
     const requester = entry.triggerActor || entry.requestedBy;
+    const remote = entry.location === "REMOTE";
+    const place = remote
+      ? entry.builderDisplayName
+        ? t("builds.remoteWithBuilder", {
+            builder: entry.builderDisplayName,
+          })
+        : isQueued
+          ? t("builds.remoteWaiting")
+          : t("builds.remoteLabel")
+      : locationLabel(entry.location).toLowerCase();
     return (
       <div className="user-row" key={entry.id}>
         <div className="project-name">
@@ -127,6 +139,7 @@ export default function QueuePanel({ api, onOpenBuild }) {
         <p className="project-url">
           {[
             entry.branch,
+            place,
             requester ? `${entry.trigger} by ${requester}` : entry.trigger,
             isQueued
               ? `waiting ${elapsed(entry.requestedAt, now)}`

@@ -149,6 +149,57 @@ describe("ProjectSettings", () => {
     );
   });
 
+  it("saves the build location", async () => {
+    const saved = { ...project(), buildLocation: "REMOTE" };
+    const api = vi.fn(async () => saved);
+    const onSaved = vi.fn();
+    render(
+      <ProjectSettings
+        project={{ ...project(), buildLocation: "LOCAL" }}
+        api={api}
+        isAdmin={false}
+        onSaved={onSaved}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(screen.getByLabelText("Build location").textContent).toContain(
+      "Local",
+    );
+    await choose("Build location", "Remote");
+    fireEvent.submit(document.getElementById("project-settings-form"));
+
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
+    const [, init] = api.mock.calls.find(([path]) => path === "/projects/1");
+    expect(JSON.parse(init.body).buildLocation).toBe("REMOTE");
+  });
+
+  it("does not resend an unchanged remote build location", async () => {
+    const saved = { ...project(), name: "renamed", buildLocation: "REMOTE" };
+    const api = vi.fn(async () => saved);
+    const onSaved = vi.fn();
+    render(
+      <ProjectSettings
+        project={{ ...project(), buildLocation: "REMOTE" }}
+        api={api}
+        isAdmin={false}
+        onSaved={onSaved}
+        onCancel={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Project name"), {
+      target: { value: "renamed" },
+    });
+    fireEvent.submit(document.getElementById("project-settings-form"));
+
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
+    const [, init] = api.mock.calls.find(([path]) => path === "/projects/1");
+    const body = JSON.parse(init.body);
+    expect(body.name).toBe("renamed");
+    expect("buildLocation" in body).toBe(false);
+  });
+
   it("saves the project from the repository card only", async () => {
     const saved = { ...project(), name: "renamed" };
     const api = vi.fn(async () => saved);
