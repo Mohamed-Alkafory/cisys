@@ -1,7 +1,7 @@
 # Run as root, not as the cisys user: the runner removes stale containers of its own user at startup.
 services:
   postgres:
-    image: postgres:18
+    image: docker.io/library/postgres:18
     restart: unless-stopped
     environment:
       POSTGRES_DB: cisys
@@ -31,6 +31,8 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:?}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?}
       KC_SPI_THEME__DEFAULT: cisys
+      # The sign-in pages load the branding from the backend through Caddy.
+      CISYS_API_URL: https://${CISYS_DOMAIN:?}
       # Read by the realm import.
       CISYS_DOMAIN: ${CISYS_DOMAIN:?}
       CISYS_ADMIN_PASSWORD: ${CISYS_ADMIN_PASSWORD:?}
@@ -40,7 +42,7 @@ services:
       - ./keycloak/cisys-realm.json:/opt/keycloak/data/import/cisys-realm.json:ro,z
       - ../contrib/keycloak/themes/cisys:/opt/keycloak/themes/cisys:ro,z
   caddy:
-    image: caddy:2
+    image: docker.io/library/caddy:2
     restart: unless-stopped
     network_mode: host
     environment:

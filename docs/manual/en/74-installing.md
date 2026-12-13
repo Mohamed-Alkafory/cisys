@@ -51,13 +51,18 @@ sudo install -d /etc/cisys
 sudo install -m 640 -g cisys deploy/cisys.env.example /etc/cisys/cisys.env
 ```
 
-Fill in `deploy/.env`, creating each secret with `openssl rand -base64 32`. In `/etc/cisys/cisys.env`, use the same `DB_PASSWORD` and `KEYCLOAK_ADMIN_CLIENT_SECRET`, and replace `ci.example.com` with `CISYS_DOMAIN`.
+Fill in `deploy/.env`, creating each secret with `openssl rand -base64 32`. In `/etc/cisys/cisys.env`, use the same `DB_PASSWORD` and `KEYCLOAK_ADMIN_CLIENT_SECRET`, and replace `ci.example.com` with `CISYS_DOMAIN`. Two settings there must match Caddy:
+
+* `QUARKUS_HTTP_PORT` is `8080`, the port the `Caddyfile` proxies `/api` to. Change both together.
+* `QUARKUS_HTTP_HOST_VALIDATION_ALLOWED_HOSTS` is the domain. Caddy passes the browser's `Host` header on, and the backend answers `400` to any other host.
 
 ## Start
 
 ```sh
 sudo deploy/up.sh
 ```
+
+`up.sh` exits with an error naming each service that is not running. `compose.yaml` sets `CISYS_API_URL` to `https://<domain>` for Keycloak, so the sign-in pages load the branding through Caddy.
 
 Keycloak imports the realm on the first start only. Change the realm later in the Keycloak admin console at `https://<domain>/auth/admin`, with the `KC_BOOTSTRAP_ADMIN_*` account. Caddy answers `403` there unless the request comes from a private network, such as the LAN or a VPN; change the `@admin` matcher in the `Caddyfile` to allow other addresses.
 
@@ -68,8 +73,11 @@ sudo -u cisys mkdir -p ~cisys/.config/systemd/user
 sudo install -o cisys -g cisys deploy/cisys.service ~cisys/.config/systemd/user/cisys.service
 sudo systemctl --user -M cisys@ daemon-reload
 sudo systemctl --user -M cisys@ enable --now cisys
+curl -fsS --retry 10 --retry-delay 3 -o /dev/null -w '%{http_code}\n' https://<domain>/api/stats/public
 sudo journalctl _SYSTEMD_USER_UNIT=cisys.service -f
 ```
+
+The `curl` checks that Caddy reaches the backend; it prints `200`.
 
 Open `https://<domain>`, sign in as `admin` with `CISYS_ADMIN_PASSWORD` and choose a new password. Add more users from the **Users** page.
 
@@ -93,6 +101,6 @@ Build logs and artifacts are stored in the `cisys` database. Also keep `~cisys/.
 
 ## Hardening
 
-* The API and the management interface (`/health`, `/metrics` on port `9000`) listen on `127.0.0.1` only.
+* The API (port `8080`) and the management interface (`/health`, `/metrics` on port `9000`) listen on `127.0.0.1` only.
 * The Keycloak admin console at `/auth/admin` is reachable from private networks only; see **Start**.
 * Builds cannot reach the host's own addresses through the egress proxy. If the public address of the domain is not on the host itself, for example behind NAT, do not allow the domain under **Settings > Network**.
