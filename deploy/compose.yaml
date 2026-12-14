@@ -1,7 +1,7 @@
 # Run as root, not as the cisys user: the runner removes stale containers of its own user at startup.
 services:
   postgres:
-    image: docker.io/library/postgres:18
+    image: docker.io/library/postgres:19
     restart: unless-stopped
     environment:
       POSTGRES_DB: cisys
