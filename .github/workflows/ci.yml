@@ -31,6 +31,44 @@ jobs:
       - name: Run tests
         run: mvn -B test
 
+      # The manual (PDF + HTML), built the way `make docs` builds it, so a chapter change that
+      # breaks it is seen before a release. Ubuntu only: the manual is the same on every platform.
+      # Eisvogel is the version docs/DEVELOPERS.md names, and pandoc is pinned with it rather than
+      # taken from Ubuntu, so CI renders the manual with the same tools as a developer machine.
+      - name: Install the manual tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            texlive-xetex texlive-latex-extra texlive-fonts-recommended texlive-fonts-extra texlive-luatex lmodern
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pandoc.deb" \
+            https://github.com/jgm/pandoc/releases/download/3.7.0.2/pandoc-3.7.0.2-1-amd64.deb
+          sudo apt-get install -y -qq "$RUNNER_TEMP/pandoc.deb"
+          mkdir -p "$HOME/.local/share/pandoc/templates"
+          curl -fsSL --retry 3 \
+            https://github.com/Wandmalfarbe/pandoc-latex-template/releases/download/v3.5.1/Eisvogel-3.5.1.tar.gz \
+            | tar -xz -C "$RUNNER_TEMP"
+          cp "$RUNNER_TEMP/Eisvogel-3.5.1/eisvogel.latex" "$HOME/.local/share/pandoc/templates/"
+          # Eisvogel loads `sourcesans`; Ubuntu's TeX Live has the same fonts as the older
+          # `sourcesanspro` only, so a one-line package maps the one to the other.
+          mkdir -p "$HOME/texmf/tex/latex/sourcesans"
+          printf '%s\n' '\ProvidesPackage{sourcesans}' \
+            '\DeclareOption*{\PassOptionsToPackage{\CurrentOption}{sourcesanspro}}' \
+            '\ProcessOptions\relax' '\RequirePackage{sourcesanspro}' \
+            > "$HOME/texmf/tex/latex/sourcesans/sourcesans.sty"
+
+      - name: Build the manual
+        run: bash docs/manual/en/generate-manual.sh
+
+      # Kept with the run, so a reviewer can read the rendered result.
+      - name: Upload manual artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: manual
+          path: |
+            target/cisys-en.pdf
+            target/cisys-en.html
+          if-no-files-found: error
+
   runner-smoke:
     # Ubuntu 24.04 has Podman 4.9, which cisys does not support.
     runs-on: ubuntu-26.04
