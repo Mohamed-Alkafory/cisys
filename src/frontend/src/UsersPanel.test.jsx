@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import UsersPanel from "./UsersPanel";
@@ -73,6 +74,27 @@ function api() {
 afterEach(cleanup);
 
 describe("UsersPanel", () => {
+  it("lists the users in a table with column headers", async () => {
+    render(<UsersPanel api={api()} user={{ roles: ["lead"], subject: "l" }} />);
+    expect(await screen.findByText("dev")).toBeTruthy();
+    const table = screen.getByRole("table");
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    expect(headers).toEqual([
+      "User name",
+      "Name",
+      "Email",
+      "Role",
+      "Projects",
+      "Actions",
+    ]);
+    // One header row plus one row per user.
+    expect(within(table).getAllByRole("row").length).toBe(3);
+    fireEvent.click(screen.getByLabelText("Edit dev"));
+    expect(within(table).getByLabelText("Save dev")).toBeTruthy();
+  });
+
   it("lets a lead add members only and manage only members", async () => {
     render(<UsersPanel api={api()} user={{ roles: ["lead"], subject: "l" }} />);
     expect(await screen.findByText("dev")).toBeTruthy();

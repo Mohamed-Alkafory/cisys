@@ -1487,11 +1487,11 @@ class AuditResourceTest {
   }
 
   @Test
-  @TestSecurity(user = "lead", roles = "lead")
+  @TestSecurity(user = "admin", roles = "admin")
   @JwtSecurity(
       claims = {
         @Claim(key = "sub", value = "lead-id"),
-        @Claim(key = "preferred_username", value = "lead")
+        @Claim(key = "preferred_username", value = "admin")
       })
   void recordsTeamChangesWithoutTheToken() {
     String name = "audit-team-" + UUID.randomUUID();

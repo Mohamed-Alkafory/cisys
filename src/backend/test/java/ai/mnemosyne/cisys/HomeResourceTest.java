@@ -12,7 +12,6 @@ import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
@@ -120,16 +119,24 @@ class HomeResourceTest {
         });
   }
 
+  private static JsonPath get(String path) {
+    return given().get(PATH + path).then().statusCode(200).extract().jsonPath();
+  }
+
   @Test
   void anonymousIs401() {
-    given().get(PATH).then().statusCode(401);
+    for (String path : List.of("/stats", "/projects", "/builds")) {
+      given().get(PATH + path).then().statusCode(401);
+    }
   }
 
   @Test
   @TestSecurity(user = "outsider", roles = "other")
   @JwtSecurity(claims = @Claim(key = "sub", value = "outsider-id"))
   void userWithoutCisysRoleIs403() {
-    given().get(PATH).then().statusCode(403);
+    for (String path : List.of("/stats", "/projects", "/builds")) {
+      given().get(PATH + path).then().statusCode(403);
+    }
   }
 
   @Test
@@ -145,19 +152,11 @@ class HomeResourceTest {
     Long left = project("home-owned-private", true, MEMBER, null);
     build(left, Build.Status.FAILED, BASE);
 
-    JsonPath body = given().get(PATH).then().statusCode(200).extract().jsonPath();
-    List<String> names = body.getList("projects.name");
-    assertEquals(3, names.size());
-    assertTrue(names.contains("home-private-mine"), names.toString());
-    assertTrue(names.contains("home-owned-public"), names.toString());
-    assertTrue(names.contains("home-team"), names.toString());
-    assertFalse(names.contains("home-public"), names.toString());
-    assertFalse(names.contains("home-private-other"), names.toString());
-    assertFalse(names.contains("home-owned-private"), names.toString());
-    assertEquals(3, body.getInt("counts.projects"));
-    // The role comes from the project membership or, for the team project, from the team.
-    int teamProject = names.indexOf("home-team");
-    assertEquals("MEMBER", body.getString("projects[" + teamProject + "].effectiveRole"));
+    JsonPath body = get("/projects");
+    assertEquals(
+        List.of("home-owned-public", "home-private-mine", "home-team"), body.getList("name"));
+    assertEquals(List.of(false, true, true), body.getList("privateRepository"));
+    assertEquals(3, get("/stats").getInt("projects"));
   }
 
   @Test
@@ -169,13 +168,14 @@ class HomeResourceTest {
     Long mine = project("home-still-mine", true, MEMBER);
     build(mine, Build.Status.PASSED, BASE.plusSeconds(60));
 
-    JsonPath body = given().get(PATH).then().statusCode(200).extract().jsonPath();
-    List<String> names = body.getList("projects.name");
-    assertEquals(List.of("home-still-mine"), names);
-    assertEquals(1, body.getInt("counts.projects"));
-    assertEquals(0, body.getInt("counts.failing"));
-    assertEquals(1, body.getList("builds").size());
-    assertEquals("home-still-mine", body.getString("builds[0].projectName"));
+    assertEquals(List.of("home-still-mine"), get("/projects").getList("name"));
+    JsonPath stats = get("/stats");
+    assertEquals(1, stats.getInt("projects"));
+    assertEquals(1, stats.getInt("builds"));
+    assertEquals(0, stats.getInt("failed"));
+    JsonPath builds = get("/builds");
+    assertEquals(1, builds.getInt("total"));
+    assertEquals("home-still-mine", builds.getString("builds[0].projectName"));
   }
 
   @Test
@@ -185,38 +185,52 @@ class HomeResourceTest {
     project("home-public", false, null);
     project("home-private-other", true, null);
 
-    JsonPath body = given().get(PATH).then().statusCode(200).extract().jsonPath();
-    assertEquals(2, body.getList("projects.name").size());
-    assertEquals("ADMIN", body.getString("projects[0].effectiveRole"));
+    assertEquals(2, get("/projects").getList("name").size());
   }
 
   @Test
   @TestSecurity(user = "member", roles = "member")
   @JwtSecurity(claims = @Claim(key = "sub", value = MEMBER))
-  void newestBuildAndActiveCounts() {
+  void statisticsNewestBuildAndBuildsNewestFirst() {
     Long id = project("home-counts", true, MEMBER);
     build(id, Build.Status.PASSED, BASE);
     build(id, Build.Status.RUNNING, BASE.plusSeconds(60));
     build(id, Build.Status.QUEUED, BASE.plusSeconds(120));
     build(id, Build.Status.FAILED, BASE.plusSeconds(180));
 
-    JsonPath body = given().get(PATH).then().statusCode(200).extract().jsonPath();
-    assertEquals(1, body.getInt("counts.projects"));
-    assertEquals(1, body.getInt("counts.running"));
-    assertEquals(1, body.getInt("counts.queued"));
-    assertEquals(1, body.getInt("counts.failing"));
+    JsonPath stats = get("/stats");
+    assertEquals(1, stats.getInt("projects"));
+    assertEquals(4, stats.getInt("builds"));
+    assertEquals(1, stats.getInt("passed"));
+    assertEquals(1, stats.getInt("failed"));
+    assertEquals(1, stats.getInt("running"));
+    assertEquals(0.5, stats.getDouble("successRate"));
 
-    assertEquals("home-counts", body.getString("projects[0].name"));
-    assertEquals("FAILED", body.getString("projects[0].lastBuild.status"));
-    assertEquals(4, body.getInt("projects[0].lastBuild.number"));
-    assertEquals(1, body.getInt("projects[0].running"));
-    assertEquals(1, body.getInt("projects[0].queued"));
-    assertEquals("MEMBER", body.getString("projects[0].effectiveRole"));
+    JsonPath projects = get("/projects");
+    assertEquals("FAILED", projects.getString("[0].lastBuild.status"));
+    assertEquals(4, projects.getInt("[0].lastBuild.number"));
 
-    assertEquals(4, body.getList("builds").size());
-    assertEquals("home-counts", body.getString("builds[0].projectName"));
-    assertEquals("FAILED", body.getString("builds[0].status"));
-    assertEquals(4, body.getInt("builds[0].number"));
+    JsonPath builds = get("/builds");
+    assertEquals(List.of(4, 3, 2, 1), builds.getList("builds.number"));
+    assertEquals("home-counts", builds.getString("builds[0].projectName"));
+    assertFalse(builds.prettify().contains("requestedBy"));
+  }
+
+  @Test
+  @TestSecurity(user = "member", roles = "member")
+  @JwtSecurity(claims = @Claim(key = "sub", value = MEMBER))
+  void buildsComeTenToAPage() {
+    Long id = project("home-paged", false, MEMBER);
+    for (int i = 0; i < 12; i++) {
+      build(id, Build.Status.PASSED, BASE.plusSeconds(i * 60L));
+    }
+
+    JsonPath first = get("/builds");
+    assertEquals(12, first.getInt("total"));
+    assertEquals(10, first.getInt("pageSize"));
+    assertEquals(12, first.getInt("builds[0].number"));
+    assertEquals(10, first.getList("builds").size());
+    assertEquals(List.of(2, 1), get("/builds?page=2").getList("builds.number"));
   }
 
   @Test
@@ -225,11 +239,9 @@ class HomeResourceTest {
   void projectWithoutBuildsHasNoLastBuild() {
     project("home-empty-project", false, MEMBER);
 
-    JsonPath body = given().get(PATH).then().statusCode(200).extract().jsonPath();
-    assertEquals(1, body.getInt("counts.projects"));
-    assertNull(body.get("projects[0].lastBuild"));
-    assertEquals(0, body.getList("builds").size());
-    assertEquals(0, body.getInt("counts.failing"));
+    assertNull(get("/projects").get("[0].lastBuild"));
+    assertEquals(0, get("/builds").getInt("total"));
+    assertNull(get("/stats").get("lastBuildAt"));
   }
 
   @Test
@@ -238,10 +250,58 @@ class HomeResourceTest {
   void userWithoutProjectsGetsEmptyHome() {
     project("home-private-other", true, MEMBER);
 
-    JsonPath body = given().get(PATH).then().statusCode(200).extract().jsonPath();
-    assertEquals(0, body.getInt("counts.projects"));
-    assertEquals(0, body.getInt("counts.running"));
-    assertEquals(0, body.getList("projects").size());
-    assertEquals(0, body.getList("builds").size());
+    assertEquals(0, get("/stats").getInt("projects"));
+    assertEquals(0, get("/projects").getList("name").size());
+    assertEquals(0, get("/builds").getInt("total"));
+  }
+
+  @Test
+  @TestSecurity(user = "member", roles = "member")
+  @JwtSecurity(claims = @Claim(key = "sub", value = MEMBER))
+  void adminSummaryIsForAdminsOnly() {
+    given().get(PATH + "/admin").then().statusCode(403);
+  }
+
+  @Test
+  void adminSummaryNeedsSignIn() {
+    given().get(PATH + "/admin").then().statusCode(401);
+  }
+
+  @Test
+  @TestSecurity(user = "admin", roles = "admin")
+  @JwtSecurity(claims = @Claim(key = "sub", value = "admin-id"))
+  void adminSummaryCountsEveryArea() {
+    Long open = project("admin-open", false, null);
+    project("admin-closed", true, null);
+    teamProject("admin-team", MEMBER);
+    build(open, Build.Status.PASSED, BASE);
+    build(open, Build.Status.RUNNING, BASE.plusSeconds(60));
+    build(open, Build.Status.QUEUED, BASE.plusSeconds(120));
+    TestUserDirectory.reset();
+    TestUserDirectory.add("u1", "one", "member");
+    TestUserDirectory.add("u2", "two", "admin");
+
+    JsonPath body = given().get(PATH + "/admin").then().statusCode(200).extract().jsonPath();
+    assertEquals(3, body.getInt("projects"));
+    assertEquals(1, body.getInt("teams"));
+    assertEquals(2, body.getInt("users"));
+    assertEquals(3, body.getInt("builds"));
+    assertEquals(1, body.getInt("running"));
+    assertEquals(1, body.getInt("queued"));
+    assertFalse(body.getString("instanceName").isBlank());
+    TestUserDirectory.reset();
+  }
+
+  @Test
+  @TestSecurity(user = "admin", roles = "admin")
+  @JwtSecurity(claims = @Claim(key = "sub", value = "admin-id"))
+  void adminSummaryLoadsWithoutTheUserDirectory() {
+    TestUserDirectory.unavailable = true;
+    try {
+      JsonPath body = given().get(PATH + "/admin").then().statusCode(200).extract().jsonPath();
+      assertNull(body.get("users"));
+    } finally {
+      TestUserDirectory.reset();
+    }
   }
 }

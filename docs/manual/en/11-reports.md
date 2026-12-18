@@ -2,7 +2,7 @@
 
 # Reports
 
-**Reports** sum up the builds of several projects. Open them with **Reports** in the header. They are for users with the `lead` or `admin` realm role:
+**Reports** sum up the builds of several projects. Open them with **Reports** in the header, or, as an administrator, with the **Reports** tile on the home page. They are for users with the `lead` or `admin` realm role:
 
 - **Admins** see every project.
 - **Leads** see projects where they have effective project `LEAD` access, either directly or through the project's team. Projects where they are only a `MEMBER` are left out.

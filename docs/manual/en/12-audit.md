@@ -2,7 +2,7 @@
 
 # Audit log
 
-Cisys records administrative, ownership, security-sensitive and privileged build actions in an append-only audit log. Open it with **Audit** in the header. Only users with the global `admin` realm role can read it; the menu entry is hidden for everyone else, but the backend enforces the same rule on every request.
+Cisys records administrative, ownership, security-sensitive and privileged build actions in an append-only audit log. Open it with the **Audit** tile on the administrators' home page. Only users with the global `admin` realm role can read it; the tile is shown to no one else, but the backend enforces the same rule on every request.
 
 The log answers **who did what, to which object, when, and whether it succeeded**. It does not replace the build history or the application logs.
 

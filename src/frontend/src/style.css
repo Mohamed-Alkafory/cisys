@@ -911,6 +911,78 @@ body {
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
 }
+/* Public front page: one bar of figures, then the projects beside the latest builds. */
+.stats-bar {
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  margin-bottom: 0;
+}
+.stats-bar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.85rem 1rem;
+  border-inline-start: 1px solid var(--border);
+}
+.stats-bar-item:first-child {
+  border-inline-start: none;
+}
+.stats-bar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+}
+.stats-bar-value {
+  white-space: nowrap;
+  font-size: 1.35rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.public-front-columns {
+  display: grid;
+  grid-template-columns: minmax(14rem, 1fr) minmax(0, 2fr);
+  gap: 1.5rem;
+  margin-top: 1.5rem;
+  align-items: start;
+}
+.public-project-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.public-project-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0;
+  font-size: 0.875rem;
+  border-top: 1px solid var(--border);
+}
+.public-project-list li:first-child {
+  border-top: none;
+}
+.public-project-list li > a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.public-project-lock {
+  flex-shrink: 0;
+}
+.public-project-last {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+@media (max-width: 900px) {
+  .public-front-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (max-width: 800px) {
   .project-form,
   .project-grid,
@@ -1247,6 +1319,20 @@ body {
 }
 .user-row > .user-edit {
   justify-self: stretch;
+}
+/* The users list is a table; the edit form opens in a row that spans every column. */
+.users-table td {
+  white-space: normal;
+}
+.users-table td:last-child {
+  width: 1%;
+}
+.users-table .user-actions {
+  justify-self: auto;
+}
+.users-table .user-edit-row {
+  border-top: 0;
+  padding: 0.5rem 0;
 }
 .user-paging {
   display: flex;

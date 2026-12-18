@@ -62,7 +62,9 @@ describe("project-paths", () => {
   });
 
   it("reads every route from one path", () => {
-    expect(routeFromPath("/")).toEqual({ page: "projects" });
+    expect(routeFromPath("/")).toEqual({ page: "home" });
+    expect(routeFromPath("/home")).toEqual({ page: "home" });
+    expect(routeFromPath("/projects")).toEqual({ page: "projects" });
     expect(routeFromPath("/images")).toEqual({ page: "images" });
     expect(routeFromPath("/Settings/")).toEqual({ page: "settings" });
     expect(routeFromPath("/manual/builds")).toEqual({

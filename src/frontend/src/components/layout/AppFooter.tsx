@@ -6,11 +6,19 @@
  *   OF THE PROGRAM CONSTITUTES RECIPIENT'S ACCEPTANCE OF THIS AGREEMENT.
  */
 
-interface AppFooterProps {
-  className?: string;
+/** The version and commit the server was built from; only admins are sent it. */
+export interface BuildInfo {
+  version?: string | null;
+  commit?: string | null;
 }
 
-export default function AppFooter({ className }: AppFooterProps) {
+interface AppFooterProps {
+  className?: string;
+  buildInfo?: BuildInfo | null;
+}
+
+export default function AppFooter({ className, buildInfo }: AppFooterProps) {
+  const details = [buildInfo?.version, buildInfo?.commit].filter(Boolean);
   return (
     <footer
       className={
@@ -27,6 +35,7 @@ export default function AppFooter({ className }: AppFooterProps) {
       >
         cisys
       </a>
+      {details.length > 0 && ` ${details.join(" ")}`}
     </footer>
   );
 }

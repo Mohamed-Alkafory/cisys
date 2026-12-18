@@ -17,13 +17,13 @@ The **Member** role provides standard project access without project-management 
 
 ## Lead
 
-The **Lead** role is for people who run projects. Leads can create projects; the creator becomes the project's `LEAD` automatically. Every `LEAD` of a project can edit it, pin and unpin builds, start builds, and manage its direct members from the project's settings page (Team tab, `/<name>/settings?tab=team`): adding existing users to the project, assigning them `MEMBER` or `LEAD`, changing a member's role, and removing members. Leads can also create reusable teams.
+The **Lead** role is for people who run projects. Leads can create projects; the creator becomes the project's `LEAD` automatically. Every `LEAD` of a project can edit it, pin and unpin builds, start builds, and manage its direct members from the project's settings page (Team tab, `/<name>/settings?tab=team`): adding existing users to the project, assigning them `MEMBER` or `LEAD`, changing a member's role, and removing members. Only administrators create teams; a team's `LEAD`s then manage it.
 
 A project always keeps at least one direct `LEAD`; removing or demoting the last one is rejected with `HTTP 409 Conflict`, even for an administrator. A project's creator is additionally protected: a project `LEAD`, including the creator themselves and any other project `LEAD`, cannot remove the creator or demote them out of `LEAD` while the creator remains `LEAD`. Only an administrator can remove or demote the creator; once that is done, the creator is managed like any other member and there is no automatic re-promotion.
 
 ## Admin
 
-The **Admin** role manages the installation. Admins can see every project, the entire user directory and every team. They can manage any project, its direct members, any team member and any team token; start, cancel and pin builds; use credential references for private Git repositories; manage the build images, change the branding, and change the settings such as build retention, the build queue, the hosts build steps may reach, the checkout limits and the build resource limits. Only administrators can delete projects. A project keeps at least one direct `LEAD` even for an administrator, and the last one is protected: it cannot be removed or demoted (also `HTTP 409`). A team always keeps at least one `LEAD` under the same rule.
+The **Admin** role manages the installation. Admins can see every project, the entire user directory and every team. They can create teams and manage any project, its direct members, any team member and any team token; start, cancel and pin builds; use credential references for private Git repositories; manage the build images, change the branding, and change the settings such as build retention, the build queue, the hosts build steps may reach, the checkout limits and the build resource limits. Only administrators can delete projects. A project keeps at least one direct `LEAD` even for an administrator, and the last one is protected: it cannot be removed or demoted (also `HTTP 409`). A team always keeps at least one `LEAD` under the same rule.
 
 ## Teams
 
@@ -61,7 +61,7 @@ The Member, Lead and Admin columns below refer to the caller's global Keycloak r
 | View build reports                  | no     | assigned (LEAD) | yes |
 | Delete a project                    | no     | no   | yes   |
 | Use a Git credential reference      | no     | no   | yes   |
-| Create a team                       | no     | yes  | yes   |
+| Create a team                       | no     | no   | yes   |
 | Manage a team                       | no     | team `LEAD` | yes   |
 | Set or clear a team token           | no     | team `LEAD` | yes   |
 | Manage build images                 | no     | no   | yes   |

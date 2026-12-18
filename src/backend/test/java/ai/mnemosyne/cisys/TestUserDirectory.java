@@ -67,6 +67,9 @@ public class TestUserDirectory implements UserDirectory {
 
   @Override
   public int count(String search) {
+    if (unavailable) {
+      throw new UnavailableException("Keycloak is unavailable");
+    }
     return matching(search).size();
   }
 

@@ -150,7 +150,8 @@ public class TeamResource {
   @Audited(action = AuditAction.TEAM_CREATE, target = AuditTargetType.TEAM, summary = "Create team")
   public Response create(CreateTeam input) {
     access.requireCisysRole();
-    if (!identity.hasRole("lead") && !identity.hasRole("admin")) {
+    // Only admins create teams; a team's LEADs then manage it.
+    if (!identity.hasRole("admin")) {
       throw new ForbiddenException();
     }
     String name = name(input == null ? null : input.name());

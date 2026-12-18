@@ -45,7 +45,8 @@ import { Card, CardHeader, CardTitle, CardContent } from "./components/ui/card";
 import AppFooter from "./components/layout/AppFooter";
 import PageHeader from "./components/layout/PageHeader";
 import ProfilePage from "./ProfilePage";
-import HomePage from "./HomePage";
+import FrontPage from "./FrontPage";
+import AdminHomePage from "./AdminHomePage";
 import ImagesPanel from "./ImagesPanel";
 import SettingsPanel from "./SettingsPanel";
 import UsersPage from "./UsersPage";
@@ -173,10 +174,10 @@ async function api(path, opts = {}) {
 function AppPage() {
   // 'loading' until Keycloak answers, then 'public' for anonymous visitors or 'app' for signed-in users.
   const [mode, setMode] = useState("loading");
-  const [stats, setStats] = useState(undefined);
-  const [statsError, setStatsError] = useState("");
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState(null);
+  // The server's version and commit, for the footer; fetched for admins only.
+  const [buildInfo, setBuildInfo] = useState(null);
   const [projects, setProjects] = useState([]);
   const [teams, setTeams] = useState([]);
   const [team, setTeam] = useState(() => new Map());
@@ -246,25 +247,12 @@ function AppPage() {
     document.title = branding.name;
   }, [branding]);
 
-  // Loads the public statistics for the public page and the signed-in home page.
-  // Numbers already on screen stay visible while refreshing; a failure replaces them with an error.
-  const loadPublicStats = useCallback(async () => {
-    try {
-      setStats(await publicJson("/stats/public"));
-      setStatsError("");
-    } catch {
-      setStats(null);
-      setStatsError(i18n.t("app.statsUnavailable"));
-    }
-  }, []);
-
   useEffect(() => {
     const showPublic = async () => {
       setMode("public");
-      const loadBranding = publicJson("/branding/public")
+      await publicJson("/branding/public")
         .then((value) => setBranding({ ...DEFAULT_BRANDING, ...value }))
         .catch(() => setBranding(DEFAULT_BRANDING));
-      await Promise.allSettled([loadBranding, loadPublicStats()]);
     };
     const showApp = async () => {
       setMode("app");
@@ -276,6 +264,10 @@ function AppPage() {
         setProjects(list);
         setTeams(await api("/teams"));
         setTeam(await fetchProjectRoles(list, session));
+        if (session.roles.includes("admin"))
+          api("/build-info")
+            .then(setBuildInfo)
+            .catch(() => setBuildInfo(null));
         setReady(true);
       } catch (e) {
         setError(e.message || i18n.t("app.loadFailed"));
@@ -290,7 +282,7 @@ function AppPage() {
       .then((authenticated) => (authenticated ? showApp() : showPublic()))
       // Keycloak is unreachable: still show the public page; Sign in retries the login.
       .catch(() => showPublic());
-  }, [loadPublicStats]);
+  }, []);
 
   // Leaving a page, Back included, waits for an added project and asks about unsaved settings.
   const blocker = useBlocker(
@@ -345,10 +337,10 @@ function AppPage() {
     if (mode === "loading") return;
     if (
       route === null ||
-      (mode === "public" && page !== null && page !== "projects")
+      (mode === "public" && page !== null && location.pathname !== "/")
     )
       showFrontPage();
-  }, [mode, route, page, showFrontPage]);
+  }, [mode, route, page, location.pathname, showFrontPage]);
 
   // /manual and unknown chapters show the first chapter.
   useEffect(() => {
@@ -453,6 +445,7 @@ function AppPage() {
     const lead = admin || user.roles.includes("lead");
     if (
       (projectSettings && projectName !== null && !canEditSettings) ||
+      (manual !== null && !admin) ||
       ((page === "images" ||
         page === "settings" ||
         page === "audit" ||
@@ -472,26 +465,29 @@ function AppPage() {
     canEditSettings,
     canViewTeams,
     showFrontPage,
+    manual,
   ]);
+
+  // The manual is for admins only, so a visitor who is not signed in never sees it.
+  useEffect(() => {
+    if (mode === "public" && manual !== null) showFrontPage();
+  }, [mode, manual, showFrontPage]);
 
   if (mode === "public")
     return (
       <PublicHome
         branding={branding || DEFAULT_BRANDING}
-        stats={stats}
-        statsError={statsError}
+        load={publicJson}
+        onOpenProject={openProject}
+        onOpenBuild={openBuild}
         logoUrl={API + "/branding/logo"}
         onSignIn={() => keycloak.login()}
         dark={dark}
         setDark={setDark}
-        onOpenManual={() => openManual(manual?.slug ?? chapters[0]?.slug)}
-        manualActive={manual !== null}
         onOpenArticles={() => openArticles()}
         articlesActive={articles !== null}
       >
-        {manual !== null ? (
-          <ManualPage slug={manual.slug} onOpen={openManual} />
-        ) : articles !== null ? (
+        {articles !== null ? (
           <ArticlesPage
             route={articles}
             load={publicJson}
@@ -596,86 +592,51 @@ function AppPage() {
             />
             <span>{branding.name}</span>
           </a>
-          <nav aria-label={t("nav.primary")}>
-            <button
-              type="button"
-              className="nav-link"
-              aria-current={onPage("projects") ? "page" : undefined}
-              onClick={() => go("projects")}
-            >
-              {t("nav.projects")}
-            </button>
-            {user.roles.includes("admin") && (
+          {/* Admins reach every area from the tiles on their home page. */}
+          {!isAdmin && (
+            <nav aria-label={t("nav.primary")}>
               <button
                 type="button"
                 className="nav-link"
-                aria-current={onPage("images") ? "page" : undefined}
-                onClick={() => go("images")}
+                aria-current={onPage("projects") ? "page" : undefined}
+                onClick={() => go("projects")}
               >
-                {t("nav.images")}
+                {t("nav.projects")}
               </button>
-            )}
-            {canViewTeams && (
-              <button
-                type="button"
-                className="nav-link"
-                aria-current={onPage("users") ? "page" : undefined}
-                onClick={() => go("users")}
-              >
-                {canManageUsers ? t("nav.users") : t("nav.teams")}
-              </button>
-            )}
-            {user.roles.includes("admin") && (
-              <button
-                type="button"
-                className="nav-link"
-                aria-current={onPage("audit") ? "page" : undefined}
-                onClick={() => go("audit")}
-              >
-                {t("nav.audit")}
-              </button>
-            )}
-            {user.roles.includes("admin") && (
-              <button
-                type="button"
-                className="nav-link"
-                aria-current={onPage("queue") ? "page" : undefined}
-                onClick={() => go("queue")}
-              >
-                {t("nav.queue")}
-              </button>
-            )}
-            {canCreate && (
-              <button
-                type="button"
-                className="nav-link"
-                aria-current={onPage("reports") ? "page" : undefined}
-                onClick={() => go("reports")}
-              >
-                {t("nav.reports")}
-              </button>
-            )}
-            {user.roles.includes("admin") && (
-              <button
-                type="button"
-                className="nav-link"
-                aria-current={onPage("settings") ? "page" : undefined}
-                onClick={() => go("settings")}
-              >
-                {t("nav.settings")}
-              </button>
-            )}
-          </nav>
+              {canViewTeams && (
+                <button
+                  type="button"
+                  className="nav-link"
+                  aria-current={onPage("users") ? "page" : undefined}
+                  onClick={() => go("users")}
+                >
+                  {canManageUsers ? t("nav.users") : t("nav.teams")}
+                </button>
+              )}
+              {canCreate && (
+                <button
+                  type="button"
+                  className="nav-link"
+                  aria-current={onPage("reports") ? "page" : undefined}
+                  onClick={() => go("reports")}
+                >
+                  {t("nav.reports")}
+                </button>
+              )}
+            </nav>
+          )}
         </div>
         <div className="header-actions">
           <ArticlesButton
             active={articles !== null}
             onOpen={() => openArticles()}
           />
-          <ManualButton
-            active={manual !== null}
-            onOpen={() => openManual(chapters[0]?.slug)}
-          />
+          {isAdmin && (
+            <ManualButton
+              active={manual !== null}
+              onOpen={() => openManual(chapters[0]?.slug)}
+            />
+          )}
           <button
             type="button"
             className="theme-toggle"
@@ -715,7 +676,7 @@ function AppPage() {
           </DropdownMenu>
         </div>
       </header>
-      {manual !== null ? (
+      {manual !== null && isAdmin ? (
         <ManualPage slug={manual.slug} onOpen={openManual} />
       ) : articles !== null ? (
         <ArticlesPage route={articles} load={api} onOpen={openArticles} />
@@ -769,9 +730,18 @@ function AppPage() {
             onNotFound={showFrontPage}
           />
         )
-      ) : page === "home" ? (
-        <HomePage
+      ) : page === "home" && isAdmin ? (
+        <AdminHomePage
           api={api}
+          onGo={go}
+          onOpenManual={openManual}
+          onOpenArticles={openArticles}
+          chapters={chapters}
+        />
+      ) : page === "home" ? (
+        <FrontPage
+          scope="mine"
+          load={api}
           onOpenProject={openProject}
           onOpenBuild={openBuild}
         />
@@ -1004,7 +974,7 @@ function AppPage() {
           </Card>
         </main>
       )}
-      <AppFooter />
+      <AppFooter buildInfo={isAdmin ? buildInfo : null} />
     </div>
   );
 }

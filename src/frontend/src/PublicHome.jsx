@@ -16,21 +16,19 @@ import {
 } from "./components/ui/dropdown-menu";
 import AppFooter from "./components/layout/AppFooter";
 import ArticlesButton from "./ArticlesButton";
-import ManualButton from "./ManualButton";
-import PublicStats from "./PublicStats";
+import FrontPage from "./FrontPage";
 import headerLogo from "./assets/logo-header.svg";
 
-/** Landing page for visitors who are not signed in. `children`, when given, replace the statistics (for example a project page). */
+/** Landing page for visitors who are not signed in. `children`, when given, replace the front page (for example a project page). */
 export default function PublicHome({
   branding,
-  stats,
-  statsError,
+  load,
+  onOpenProject,
+  onOpenBuild,
   logoUrl,
   onSignIn,
   dark,
   setDark,
-  onOpenManual,
-  manualActive,
   onOpenArticles,
   articlesActive,
   children,
@@ -56,7 +54,6 @@ export default function PublicHome({
         </div>
         <div className="header-actions">
           <ArticlesButton active={articlesActive} onOpen={onOpenArticles} />
-          <ManualButton active={manualActive} onOpen={onOpenManual} />
           <button
             type="button"
             className="theme-toggle"
@@ -90,9 +87,12 @@ export default function PublicHome({
         </div>
       </header>
       {children || (
-        <main id="public-home" className="page-container">
-          <PublicStats stats={stats} statsError={statsError} />
-        </main>
+        <FrontPage
+          scope="public"
+          load={load}
+          onOpenProject={onOpenProject}
+          onOpenBuild={onOpenBuild}
+        />
       )}
       <AppFooter />
     </div>

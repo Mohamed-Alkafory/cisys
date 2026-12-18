@@ -9,11 +9,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Check,
   Eraser,
   KeyRound,
   Pencil,
   Plus,
+  Save,
   Trash2,
   Users,
   X,
@@ -48,7 +48,8 @@ function message(t, error, fallbackKey) {
 export default function TeamsPanel({ api, user }) {
   const { t } = useTranslation();
   const isAdmin = user.roles.includes("admin");
-  const canCreate = isAdmin || user.roles.includes("lead");
+  // Only admins create teams; a team's LEADs manage it afterwards.
+  const canCreate = isAdmin;
   const [teams, setTeams] = useState(null);
   const [memberLists, setMemberLists] = useState({});
   const [mode, setMode] = useState(null);
@@ -447,7 +448,7 @@ export default function TeamsPanel({ api, user }) {
             title={t("teams.saveTeam")}
             aria-label={t("teams.save", { name: team.name })}
           >
-            <Check size={16} aria-hidden="true" />
+            <Save size={16} aria-hidden="true" />
           </Button>
           <Button
             type="button"
@@ -553,7 +554,7 @@ export default function TeamsPanel({ api, user }) {
                 title={t("teams.saveToken")}
                 aria-label={t("teams.saveToken")}
               >
-                <Check size={16} aria-hidden="true" />
+                <Save size={16} aria-hidden="true" />
               </Button>
               <Button
                 type="button"

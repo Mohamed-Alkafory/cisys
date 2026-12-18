@@ -116,24 +116,33 @@ function fetchResponse(input) {
   )
     return json(branding);
   if (url.pathname === "/api/stats/public") return json(stats);
-  if (url.pathname === "/api/home")
-    return json({
-      counts: { projects: 1, running: 0, queued: 0, failing: 0 },
-      projects: [
-        {
-          id: 1,
-          name: "demo",
-          privateRepository: false,
-          effectiveRole: "LEAD",
-          lastBuild: null,
-          running: 0,
-          queued: 0,
-        },
-      ],
-      builds: [],
-    });
+  if (url.pathname === "/api/public/projects") return json([]);
+  if (url.pathname === "/api/public/builds")
+    return json({ builds: [], page: 1, pageSize: 10, total: 0 });
+  if (url.pathname === "/api/home/stats") return json(stats);
+  if (url.pathname === "/api/home/projects")
+    return json([
+      { id: 1, name: "demo", privateRepository: false, lastBuild: null },
+    ]);
+  if (url.pathname === "/api/home/builds")
+    return json({ builds: [], page: 1, pageSize: 10, total: 0 });
   if (url.pathname === "/api/session")
     return json({ username: "lead", subject: "lead", roles: ["lead"] });
+  if (url.pathname === "/api/home/admin")
+    return json({
+      projects: 1,
+      teams: 0,
+      users: 3,
+      images: 0,
+      running: 0,
+      queued: 0,
+      builds: 0,
+      auditEvents: 1,
+      articles: 0,
+      instanceName: "cisys",
+    });
+  if (url.pathname === "/api/build-info")
+    return json({ version: "1.2.3", commit: "abc1234", dirty: false });
   if (url.pathname === "/api/projects") return json([project]);
   if (url.pathname === "/api/teams") return json([]);
   if (url.pathname === "/api/projects/1/team")
@@ -335,7 +344,7 @@ describe("team-only navigation", () => {
     });
     render(<App />);
 
-    await waitFor(() => expect(window.location.pathname).toBe("/home"), FIND);
+    await waitFor(() => expect(window.location.pathname).toBe("/"), FIND);
   });
 });
 
@@ -347,7 +356,24 @@ describe("audit navigation", () => {
     expect(screen.queryByRole("button", { name: "Audit" })).toBeNull();
   });
 
-  it("opens the audit log for admins", async () => {
+  it("leaves the header links out for admins, who use the home page tiles", async () => {
+    keycloakMock.init.mockResolvedValue(true);
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/session")
+        return json({ username: "admin", subject: "admin", roles: ["admin"] });
+      return fetchResponse(input);
+    });
+    render(<App />);
+    expect(
+      await screen.findByRole("heading", { name: "Administration" }, FIND),
+    ).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Primary" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Projects" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
+  });
+
+  it("opens the audit log for admins from the home page", async () => {
     keycloakMock.init.mockResolvedValue(true);
     fetchMock.mockImplementation((input) => {
       const url = new URL(String(input));
@@ -373,15 +399,79 @@ describe("audit navigation", () => {
     });
     render(<App />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Audit" }, FIND));
+    fireEvent.click(await screen.findByRole("link", { name: /^Audit/ }, FIND));
     expect(
       await screen.findByText("Created project demo", {}, FIND),
     ).toBeTruthy();
+    expect(window.location.pathname).toBe("/audit");
+  });
+});
+
+describe("manual button", () => {
+  it("is hidden from visitors who are not signed in, who keep Articles", async () => {
+    render(<App />);
+    await screen.findByRole("button", { name: "Account menu" }, FIND);
+    expect(screen.getByRole("link", { name: "Articles" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Manual" })).toBeNull();
+  });
+
+  it("is hidden from signed-in users who are not admins", async () => {
+    keycloakMock.init.mockResolvedValue(true);
+    render(<App />);
+    await screen.findByRole("button", { name: "Projects" }, FIND);
+    expect(screen.getByRole("link", { name: "Articles" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Manual" })).toBeNull();
+  });
+
+  it("is shown to admins", async () => {
+    keycloakMock.init.mockResolvedValue(true);
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/session")
+        return json({ username: "admin", subject: "admin", roles: ["admin"] });
+      return fetchResponse(input);
+    });
+    render(<App />);
     expect(
-      screen
-        .getByRole("button", { name: "Audit" })
-        .getAttribute("aria-current"),
-    ).toBe("page");
+      await screen.findByRole("link", { name: "Manual" }, FIND),
+    ).toBeTruthy();
+  });
+});
+
+describe("footer build information", () => {
+  const footer = () => document.querySelector("footer").textContent;
+
+  it("shows the version and commit to admins", async () => {
+    keycloakMock.init.mockResolvedValue(true);
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/session")
+        return json({ username: "admin", subject: "admin", roles: ["admin"] });
+      return fetchResponse(input);
+    });
+    render(<App />);
+    await waitFor(
+      () => expect(footer()).toMatch(/Powered by cisys 1\.2\.3 abc1234$/),
+      FIND,
+    );
+  });
+
+  it("is not fetched or shown for other users", async () => {
+    keycloakMock.init.mockResolvedValue(true);
+    render(<App />);
+    await screen.findByRole("button", { name: "Projects" }, FIND);
+    expect(footer()).toMatch(/Powered by cisys$/);
+    expect(
+      fetchMock.mock.calls.some(([input]) =>
+        String(input).endsWith("/api/build-info"),
+      ),
+    ).toBe(false);
+  });
+
+  it("is not shown to visitors who are not signed in", async () => {
+    render(<App />);
+    await screen.findByRole("link", { name: "Articles" }, FIND);
+    expect(footer()).toMatch(/Powered by cisys$/);
   });
 });
 
@@ -393,8 +483,11 @@ describe("signed-in home page", () => {
 
     expect(await screen.findByText("My projects", {}, FIND)).toBeTruthy();
     expect(
+      await screen.findByRole("link", { name: "demo" }, FIND),
+    ).toBeTruthy();
+    expect(
       fetchMock.mock.calls.some(([input]) =>
-        String(input).endsWith("/api/home"),
+        String(input).endsWith("/api/home/projects"),
       ),
     ).toBe(true);
     expect(

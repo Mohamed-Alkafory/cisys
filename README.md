@@ -117,9 +117,9 @@ Open the application on port `6173`.
 
 The users defined for testing are
 
-- Member: `member` / `member`
-- Lead: `lead` / `lead`
-- Admin: `admin` / `admin`
+- Member: `member` / `member`. Lands on a home page with statistics, their own projects (public and private) and the latest builds in them. Can view public projects and the private projects they are assigned to, read build logs, and start and comment on builds in their projects. Cannot create or edit projects.
+- Lead: `lead` / `lead`. Everything a member can do, plus: create projects; manage any project they are a lead of (edit it, start, pin and cancel its builds, and manage its members); manage the teams they are a `LEAD` of; see the users in their projects under **Users**; and build cross-project **Reports**.
+- Admin: `admin` / `admin`. Manages the instance. Lands on the **Administration** page with tiles for Projects, Images, Users, Audit, Queue, Reports, Settings, Articles and Manual. Can see and manage every project, user and team, create teams, delete projects, manage build images, branding and settings, and read the audit log and build queue. Only admins see the **Manual** and the server version and commit in the footer.
 
 The Keycloak admin console is at <http://localhost:9180/admin> with `admin` / `admin`.
 

@@ -28,23 +28,32 @@ To sign out, use the sign-out control in the header. You return to the public fr
 
 ## Public front page
 
-Visitors who are not signed in see the public front page. It shows statistics for the public projects of the instance:
+Visitors who are not signed in see the public front page. A bar at the top shows statistics for the public projects of the instance:
 
 * The number of public projects
 * Their builds, and how many passed, failed or are running
 * The success rate of finished builds
 * The number of builds started in the last 7 days
-* The time of the last build
+* How long ago the last build was, in seconds (`s`), minutes (`m`), hours (`h`) or days (`d`)
 
-Private projects and their builds are not counted. The page never shows project names, repository URLs, build logs or users.
+Below the bar, the public projects are listed on the left, each with its newest build, and the newest builds of those projects on the right, newest first. The builds are shown ten to a page, with buttons for the previous and next page when there are more.
 
-When you are signed in, click the logo in the header to return to these statistics.
+Private projects and their builds are never shown or counted, and the page does not show who requested a build.
+
+## Home page
+
+When you are signed in, `/` is your home page; click the logo in the header to return to it. The projects list is at `/projects`.
+
+* Administrators see **Administration**: one tile for each area (Projects, Images, Users, Audit, Queue, Reports, Settings, Articles and Manual) with a figure for it, such as the number of projects or the builds running and queued. The header has no page links for administrators; the tiles replace them.
+* Other users see the same layout as the public front page, over the projects they own or are a member of, directly or through a team, private projects included: the statistics bar, their projects on the left, each with an open (public) or closed (private) lock icon, and the newest builds of those projects on the right, ten to a page.
+
+Only administrators see the **Manual** icon in the header. Administrators also see the version and commit of the server in the footer.
 
 ## Development accounts
 
-* Member: `member` / `member`
-* Lead: `lead` / `lead`
-* Admin: `admin` / `admin`
+* Member: `member` / `member`. Lands on a home page with statistics, their own projects (public and private) and the latest builds in them. Can view public projects and the private projects they are assigned to, read build logs, and start and comment on builds in their projects. Cannot create or edit projects.
+* Lead: `lead` / `lead`. Everything a member can do, plus: create projects; manage any project they are a lead of (edit it, start, pin and cancel its builds, and manage its members); manage the teams they are a `LEAD` of; see the users in their projects under **Users**; and build cross-project **Reports**.
+* Admin: `admin` / `admin`. Manages the instance. Lands on the **Administration** page with tiles for Projects, Images, Users, Audit, Queue, Reports, Settings, Articles and Manual. Can see and manage every project, user and team, create teams, delete projects, manage build images, branding and settings, and read the audit log and build queue. Only admins see the **Manual** and the server version and commit in the footer.
 
 These credentials, HTTP, and Keycloak development mode are for a trusted local machine only and must be replaced for any shared server.
 

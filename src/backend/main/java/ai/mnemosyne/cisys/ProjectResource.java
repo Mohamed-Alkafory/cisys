@@ -97,6 +97,7 @@ public class ProjectResource {
           "manual",
           "articles",
           "home",
+          "projects",
           "images",
           "users",
           "reports",
@@ -106,7 +107,7 @@ public class ProjectResource {
           "queue");
 
   static final String RESERVED_RULE =
-      "The project names manual, articles, home, images, users, reports, settings, profile,"
+      "The project names manual, articles, home, projects, images, users, reports, settings, profile,"
           + " audit and queue are reserved";
 
   /** A project to create. */

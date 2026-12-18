@@ -363,239 +363,285 @@ export default function UsersPanel({ api, user, tabs }) {
               <strong>No users</strong>
             </div>
           ) : (
-            page.users.map((u) =>
-              editing?.id === u.id ? (
-                <form
-                  className="user-row user-edit-row"
-                  key={u.id}
-                  onSubmit={save}
-                >
-                  <div className="user-edit w-full">
-                    <div className="form-field">
-                      <Label htmlFor={`user-${u.id}-username`}>User name</Label>
-                      <Input
-                        id={`user-${u.id}-username`}
-                        value={u.username}
-                        readOnly
-                        disabled
-                      />
-                    </div>
-                    {admin && (
-                      <>
-                        <div className="form-field">
-                          <Label htmlFor={`user-${u.id}-email`}>Email</Label>
-                          <Input
-                            id={`user-${u.id}-email`}
-                            type="email"
-                            maxLength="254"
-                            value={editing.email}
-                            onChange={(e) =>
-                              setEditing({ ...editing, email: e.target.value })
-                            }
-                          />
-                        </div>
-                        <div className="form-field">
-                          <Label htmlFor={`user-${u.id}-first`}>
-                            First name
-                          </Label>
-                          <Input
-                            id={`user-${u.id}-first`}
-                            maxLength="100"
-                            value={editing.firstName}
-                            onChange={(e) =>
-                              setEditing({
-                                ...editing,
-                                firstName: e.target.value,
-                              })
-                            }
-                          />
-                        </div>
-                        <div className="form-field">
-                          <Label htmlFor={`user-${u.id}-last`}>Last name</Label>
-                          <Input
-                            id={`user-${u.id}-last`}
-                            maxLength="100"
-                            value={editing.lastName}
-                            onChange={(e) =>
-                              setEditing({
-                                ...editing,
-                                lastName: e.target.value,
-                              })
-                            }
-                          />
-                        </div>
-                        <div className="form-field">
-                          <Label htmlFor={`user-${u.id}-role`}>Role</Label>
-                          <Select
-                            value={editing.role || "none"}
-                            onValueChange={(value) =>
-                              setEditing({
-                                ...editing,
-                                role: value === "none" ? "" : value,
-                              })
-                            }
+            <div className="builds-table-wrap">
+              <table className="builds-table users-table">
+                <thead>
+                  <tr>
+                    <th scope="col">User name</th>
+                    <th scope="col">Name</th>
+                    <th scope="col">Email</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">Projects</th>
+                    <th scope="col">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {page.users.map((u) =>
+                    editing?.id === u.id ? (
+                      <tr key={u.id}>
+                        <td colSpan={6}>
+                          <form
+                            className="user-row user-edit-row"
+                            onSubmit={save}
                           >
-                            <SelectTrigger
-                              id={`user-${u.id}-role`}
-                              aria-label={`Role for ${u.username}`}
-                              className="w-full"
-                            >
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {editing.role === "" && (
-                                <SelectItem value="none">—</SelectItem>
+                            <div className="user-edit w-full">
+                              <div className="form-field">
+                                <Label htmlFor={`user-${u.id}-username`}>
+                                  User name
+                                </Label>
+                                <Input
+                                  id={`user-${u.id}-username`}
+                                  value={u.username}
+                                  readOnly
+                                  disabled
+                                />
+                              </div>
+                              {admin && (
+                                <>
+                                  <div className="form-field">
+                                    <Label htmlFor={`user-${u.id}-email`}>
+                                      Email
+                                    </Label>
+                                    <Input
+                                      id={`user-${u.id}-email`}
+                                      type="email"
+                                      maxLength="254"
+                                      value={editing.email}
+                                      onChange={(e) =>
+                                        setEditing({
+                                          ...editing,
+                                          email: e.target.value,
+                                        })
+                                      }
+                                    />
+                                  </div>
+                                  <div className="form-field">
+                                    <Label htmlFor={`user-${u.id}-first`}>
+                                      First name
+                                    </Label>
+                                    <Input
+                                      id={`user-${u.id}-first`}
+                                      maxLength="100"
+                                      value={editing.firstName}
+                                      onChange={(e) =>
+                                        setEditing({
+                                          ...editing,
+                                          firstName: e.target.value,
+                                        })
+                                      }
+                                    />
+                                  </div>
+                                  <div className="form-field">
+                                    <Label htmlFor={`user-${u.id}-last`}>
+                                      Last name
+                                    </Label>
+                                    <Input
+                                      id={`user-${u.id}-last`}
+                                      maxLength="100"
+                                      value={editing.lastName}
+                                      onChange={(e) =>
+                                        setEditing({
+                                          ...editing,
+                                          lastName: e.target.value,
+                                        })
+                                      }
+                                    />
+                                  </div>
+                                  <div className="form-field">
+                                    <Label htmlFor={`user-${u.id}-role`}>
+                                      Role
+                                    </Label>
+                                    <Select
+                                      value={editing.role || "none"}
+                                      onValueChange={(value) =>
+                                        setEditing({
+                                          ...editing,
+                                          role: value === "none" ? "" : value,
+                                        })
+                                      }
+                                    >
+                                      <SelectTrigger
+                                        id={`user-${u.id}-role`}
+                                        aria-label={`Role for ${u.username}`}
+                                        className="w-full"
+                                      >
+                                        <SelectValue />
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        {editing.role === "" && (
+                                          <SelectItem value="none">
+                                            —
+                                          </SelectItem>
+                                        )}
+                                        {ROLES.map((r) => (
+                                          <SelectItem key={r} value={r}>
+                                            {r}
+                                          </SelectItem>
+                                        ))}
+                                      </SelectContent>
+                                    </Select>
+                                  </div>
+                                  <label className="user-enabled">
+                                    <input
+                                      type="checkbox"
+                                      checked={editing.enabled}
+                                      onChange={(e) =>
+                                        setEditing({
+                                          ...editing,
+                                          enabled: e.target.checked,
+                                        })
+                                      }
+                                    />
+                                    Enabled
+                                  </label>
+                                </>
                               )}
-                              {ROLES.map((r) => (
-                                <SelectItem key={r} value={r}>
-                                  {r}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <label className="user-enabled">
-                          <input
-                            type="checkbox"
-                            checked={editing.enabled}
-                            onChange={(e) =>
-                              setEditing({
-                                ...editing,
-                                enabled: e.target.checked,
-                              })
-                            }
-                          />
-                          Enabled
-                        </label>
-                      </>
-                    )}
-                    <div className="form-field">
-                      <Label>Projects</Label>
-                      <ProjectPicker
-                        projects={projects}
-                        value={editing.projectIds}
-                        idPrefix={`user-${u.id}-project`}
-                        label={`Projects for ${u.username}`}
-                        onChange={(projectIds) =>
-                          setEditing({ ...editing, projectIds })
-                        }
-                      />
-                    </div>
-                  </div>
-                  <div className="user-actions">
-                    <Button
-                      type="submit"
-                      size="icon"
-                      disabled={busy}
-                      title="Save user"
-                      aria-label={`Save ${u.username}`}
-                    >
-                      <Check size={16} aria-hidden="true" />
-                    </Button>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="outline"
-                      title="Cancel"
-                      aria-label="Cancel"
-                      onClick={() => setEditing(null)}
-                    >
-                      <X size={16} aria-hidden="true" />
-                    </Button>
-                  </div>
-                </form>
-              ) : (
-                <div className="user-row" key={u.id}>
-                  <div className="project-name">
-                    <strong>{u.username}</strong>
-                    {!u.enabled && (
-                      <Badge variant="outline" className="ms-2">
-                        Disabled
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="project-url">
-                    {[u.firstName, u.lastName].filter(Boolean).join(" ")}
-                    {u.email && <span className="user-email">{u.email}</span>}
-                  </p>
-                  <div className="user-tags">
-                    {u.role && <Badge variant="outline">{u.role}</Badge>}
-                    {u.projects.slice(0, 4).map((p) => (
-                      <Badge key={p.id} variant="secondary">
-                        {p.name}
-                      </Badge>
-                    ))}
-                    {u.projects.length > 4 && (
-                      <Badge
-                        variant="outline"
-                        title={u.projects
-                          .slice(4)
-                          .map((p) => p.name)
-                          .join(", ")}
-                      >
-                        +{u.projects.length - 4} more
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="user-actions">
-                    {u.manageable ? (
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="outline"
-                        disabled={busy}
-                        title="Edit user"
-                        aria-label={`Edit ${u.username}`}
-                        onClick={() =>
-                          setEditing({
-                            id: u.id,
-                            email: u.email ?? "",
-                            firstName: u.firstName ?? "",
-                            lastName: u.lastName ?? "",
-                            role: u.role ?? "",
-                            enabled: u.enabled,
-                            projectIds: u.projects.map((p) => p.id),
-                          })
-                        }
-                      >
-                        <Pencil size={16} aria-hidden="true" />
-                      </Button>
+                              <div className="form-field">
+                                <Label>Projects</Label>
+                                <ProjectPicker
+                                  projects={projects}
+                                  value={editing.projectIds}
+                                  idPrefix={`user-${u.id}-project`}
+                                  label={`Projects for ${u.username}`}
+                                  onChange={(projectIds) =>
+                                    setEditing({ ...editing, projectIds })
+                                  }
+                                />
+                              </div>
+                            </div>
+                            <div className="user-actions">
+                              <Button
+                                type="submit"
+                                size="icon"
+                                disabled={busy}
+                                title="Save user"
+                                aria-label={`Save ${u.username}`}
+                              >
+                                <Check size={16} aria-hidden="true" />
+                              </Button>
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="outline"
+                                title="Cancel"
+                                aria-label="Cancel"
+                                onClick={() => setEditing(null)}
+                              >
+                                <X size={16} aria-hidden="true" />
+                              </Button>
+                            </div>
+                          </form>
+                        </td>
+                      </tr>
                     ) : (
-                      <span aria-hidden="true" />
-                    )}
-                    {u.resettable ? (
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="outline"
-                        disabled={busy}
-                        title="Set temporary password"
-                        aria-label={`Set temporary password for ${u.username}`}
-                        onClick={() => resetPassword(u)}
-                      >
-                        <KeyRound size={16} aria-hidden="true" />
-                      </Button>
-                    ) : (
-                      <span aria-hidden="true" />
-                    )}
-                    {admin && u.id !== user.subject ? (
-                      <Button
-                        type="button"
-                        size="icon"
-                        disabled={busy}
-                        title="Delete user"
-                        aria-label={`Delete ${u.username}`}
-                        onClick={() => remove(u)}
-                      >
-                        <Trash2 size={16} aria-hidden="true" />
-                      </Button>
-                    ) : (
-                      <span aria-hidden="true" />
-                    )}
-                  </div>
-                </div>
-              ),
-            )
+                      <tr key={u.id}>
+                        <td>
+                          <strong>{u.username}</strong>
+                          {!u.enabled && (
+                            <Badge variant="outline" className="ms-2">
+                              Disabled
+                            </Badge>
+                          )}
+                        </td>
+                        <td>
+                          {[u.firstName, u.lastName]
+                            .filter(Boolean)
+                            .join(" ") || "—"}
+                        </td>
+                        <td>{u.email || "—"}</td>
+                        <td>
+                          {u.role ? (
+                            <Badge variant="outline">{u.role}</Badge>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td>
+                          <div className="user-tags">
+                            {u.projects.slice(0, 4).map((p) => (
+                              <Badge key={p.id} variant="secondary">
+                                {p.name}
+                              </Badge>
+                            ))}
+                            {u.projects.length > 4 && (
+                              <Badge
+                                variant="outline"
+                                title={u.projects
+                                  .slice(4)
+                                  .map((p) => p.name)
+                                  .join(", ")}
+                              >
+                                +{u.projects.length - 4} more
+                              </Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <div className="user-actions">
+                            {u.manageable ? (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="outline"
+                                disabled={busy}
+                                title="Edit user"
+                                aria-label={`Edit ${u.username}`}
+                                onClick={() =>
+                                  setEditing({
+                                    id: u.id,
+                                    email: u.email ?? "",
+                                    firstName: u.firstName ?? "",
+                                    lastName: u.lastName ?? "",
+                                    role: u.role ?? "",
+                                    enabled: u.enabled,
+                                    projectIds: u.projects.map((p) => p.id),
+                                  })
+                                }
+                              >
+                                <Pencil size={16} aria-hidden="true" />
+                              </Button>
+                            ) : (
+                              <span aria-hidden="true" />
+                            )}
+                            {u.resettable ? (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="outline"
+                                disabled={busy}
+                                title="Set temporary password"
+                                aria-label={`Set temporary password for ${u.username}`}
+                                onClick={() => resetPassword(u)}
+                              >
+                                <KeyRound size={16} aria-hidden="true" />
+                              </Button>
+                            ) : (
+                              <span aria-hidden="true" />
+                            )}
+                            {admin && u.id !== user.subject ? (
+                              <Button
+                                type="button"
+                                size="icon"
+                                disabled={busy}
+                                title="Delete user"
+                                aria-label={`Delete ${u.username}`}
+                                onClick={() => remove(u)}
+                              >
+                                <Trash2 size={16} aria-hidden="true" />
+                              </Button>
+                            ) : (
+                              <span aria-hidden="true" />
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ),
+                  )}
+                </tbody>
+              </table>
+            </div>
           )}
           {(total > PAGE_SIZE || first > 0) && (
             <div className="user-paging">

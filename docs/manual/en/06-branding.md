@@ -8,7 +8,7 @@
 
 ## Open the settings
 
-Sign in as an Admin, select **Settings** in the header, and open the **Branding** tab.
+Sign in as an Admin, select the **Settings** tile on the home page, and open the **Branding** tab.
 
 ## Settings
 

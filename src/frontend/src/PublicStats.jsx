@@ -23,23 +23,24 @@ import {
   CardTitle,
   CardDescription,
 } from "./components/ui/card";
-import { formatNumber, relativeTimeFormat } from "./i18n";
+import { formatNumber } from "./i18n";
 
-function relativeTime(value) {
+/** How long ago `value` was, in the largest whole unit: "42s", "7m", "3h", "12d". */
+export function relativeTime(value, now = Date.now()) {
   if (!value) return "Never";
-  const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000);
+  const seconds = Math.max(
+    0,
+    Math.floor((now - new Date(value).getTime()) / 1000),
+  );
   const units = [
-    ["year", 31536000],
-    ["month", 2592000],
-    ["day", 86400],
-    ["hour", 3600],
-    ["minute", 60],
+    ["d", 86400],
+    ["h", 3600],
+    ["m", 60],
   ];
-  const format = relativeTimeFormat({ numeric: "auto" });
   for (const [unit, size] of units)
-    if (Math.abs(seconds) >= size)
-      return format.format(Math.round(seconds / size), unit);
-  return format.format(seconds, "second");
+    if (seconds >= size)
+      return `${formatNumber(Math.floor(seconds / size))}${unit}`;
+  return `${formatNumber(seconds)}s`;
 }
 
 export function StatTile({ icon: Icon, label, value }) {
@@ -56,11 +57,28 @@ export function StatTile({ icon: Icon, label, value }) {
   );
 }
 
+/** One figure in the statistics bar. */
+function BarItem({ icon: Icon, label, value }) {
+  return (
+    <div className="stats-bar-item">
+      <span className="stats-bar-label">
+        <Icon size={14} aria-hidden="true" />
+        {label}
+      </span>
+      <span className="stats-bar-value">{value}</span>
+    </div>
+  );
+}
+
 /**
- * Statistics for the public projects of the instance, shown on the public front page.
+ * Statistics for the public projects of the instance, shown as a bar at the top of the public front page.
  * Presentation only: `stats` is undefined while loading, `statsError` is set when loading failed.
  */
-export default function PublicStats({ stats, statsError }) {
+export default function PublicStats({
+  stats,
+  statsError,
+  projectsLabel = "Public projects",
+}) {
   const number = (n) => formatNumber(n);
   return (
     <section aria-labelledby="stats-heading">
@@ -76,29 +94,25 @@ export default function PublicStats({ stats, statsError }) {
           Loading statistics…
         </p>
       ) : (
-        <div className="stats-grid">
-          <StatTile
+        <Card className="project-card stats-bar grid gap-0 py-0">
+          <BarItem
             icon={FolderGit2}
-            label="Public projects"
+            label={projectsLabel}
             value={number(stats.projects)}
           />
-          <StatTile icon={Hammer} label="Builds" value={number(stats.builds)} />
-          <StatTile
+          <BarItem icon={Hammer} label="Builds" value={number(stats.builds)} />
+          <BarItem
             icon={CheckCircle2}
             label="Passed"
             value={number(stats.passed)}
           />
-          <StatTile
-            icon={XCircle}
-            label="Failed"
-            value={number(stats.failed)}
-          />
-          <StatTile
+          <BarItem icon={XCircle} label="Failed" value={number(stats.failed)} />
+          <BarItem
             icon={Loader}
             label="Running"
             value={number(stats.running)}
           />
-          <StatTile
+          <BarItem
             icon={Percent}
             label="Success rate"
             value={
@@ -107,17 +121,17 @@ export default function PublicStats({ stats, statsError }) {
                 : `${Math.round(stats.successRate * 100)}%`
             }
           />
-          <StatTile
+          <BarItem
             icon={CalendarDays}
             label="Last 7 days"
             value={number(stats.buildsLast7Days)}
           />
-          <StatTile
+          <BarItem
             icon={Clock}
             label="Last build"
             value={relativeTime(stats.lastBuildAt)}
           />
-        </div>
+        </Card>
       )}
     </section>
   );

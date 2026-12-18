@@ -115,8 +115,20 @@ class TeamResourceTest {
   @Test
   @TestSecurity(user = "lead", roles = "lead")
   @JwtSecurity(claims = @Claim(key = "sub", value = "lead-id"))
-  void leadCreatesAndJoinsATeam() {
-    String name = "Created-" + UUID.randomUUID();
+  void leadCannotCreateATeam() {
+    given()
+        .contentType(ContentType.JSON)
+        .body("{\"name\":\"Lead Team-" + UUID.randomUUID() + "\"}")
+        .post("/api/teams")
+        .then()
+        .statusCode(403);
+  }
+
+  @Test
+  @TestSecurity(user = "admin", roles = "admin")
+  @JwtSecurity(claims = @Claim(key = "sub", value = "admin-id"))
+  void adminCreatesAndJoinsAsLead() {
+    String name = "Admin Team-" + UUID.randomUUID();
     int id =
         given()
             .contentType(ContentType.JSON)
@@ -134,31 +146,7 @@ class TeamResourceTest {
   @Test
   @TestSecurity(user = "admin", roles = "admin")
   @JwtSecurity(claims = @Claim(key = "sub", value = "admin-id"))
-  void adminCreatesAndJoinsAsLead() {
-    int id =
-        given()
-            .contentType(ContentType.JSON)
-            .body("{\"name\":\"Admin Team-" + UUID.randomUUID() + "\"}")
-            .post("/api/teams")
-            .then()
-            .statusCode(201)
-            .body("role", equalTo("LEAD"))
-            .extract()
-            .path("id");
-    given().get("/api/teams/" + id + "/members").then().statusCode(200).body("$", hasSize(1));
-  }
-
-  @Test
-  @TestSecurity(user = "admin", roles = "admin")
-  @JwtSecurity(claims = @Claim(key = "sub", value = "admin-id"))
   void adminEmptyTeamBodyIsBadRequest() {
-    given().contentType(ContentType.JSON).body("{}").post("/api/teams").then().statusCode(400);
-  }
-
-  @Test
-  @TestSecurity(user = "lead", roles = "lead")
-  @JwtSecurity(claims = @Claim(key = "sub", value = "lead-id"))
-  void leadEmptyTeamBodyIsBadRequest() {
     given().contentType(ContentType.JSON).body("{}").post("/api/teams").then().statusCode(400);
   }
 

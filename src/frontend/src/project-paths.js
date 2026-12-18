@@ -13,6 +13,7 @@ const MANUAL = "manual";
 const ARTICLES = "articles";
 export const PAGES = [
   "home",
+  "projects",
   "images",
   "users",
   "reports",
@@ -25,7 +26,7 @@ const RESERVED = new Set([MANUAL, ARTICLES, ...PAGES]);
 
 /** The projects list is at /, every other top-level page at /<page>. */
 export function pagePath(page) {
-  return page === "projects" ? "/" : `/${page}`;
+  return page === "home" ? "/" : `/${page}`;
 }
 
 /**
@@ -33,7 +34,7 @@ export function pagePath(page) {
  * or null for an unknown path.
  */
 export function routeFromPath(pathname) {
-  if (pathname === "/") return { page: "projects" };
+  if (pathname === "/") return { page: "home" };
   const page = /^\/([^/]+)\/?$/.exec(pathname)?.[1].toLowerCase();
   if (PAGES.includes(page)) return { page };
   const manual = manualFromPath(pathname);

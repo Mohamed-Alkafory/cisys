@@ -234,7 +234,7 @@ A queued build never uses a team token or environment-variable fallback for a di
 
 ## Images
 
-Admins manage build images under **Images** in the header. The page lists the images present in the container runtime on the backend host, with their ID, size and age.
+Admins manage build images with the **Images** tile on their home page. The page lists the images present in the container runtime on the backend host, with their ID, size and age.
 
 * **Pull** downloads an image from its registry, for example `docker.io/library/alpine:3.23`.
 * **Remove** deletes a local image and takes it off the allowed list.

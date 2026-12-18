@@ -37,6 +37,7 @@ afterEach(() => {
 });
 
 const lead = { username: "lead", roles: ["lead"] };
+const admin = { username: "admin", roles: ["admin"] };
 const team = {
   id: 3,
   name: "Build team",
@@ -240,9 +241,17 @@ describe("TeamsPanel", () => {
     );
   });
 
-  it("creates a team with the plus icon button", async () => {
+  it("does not offer to create a team to a lead", async () => {
     const calls = [];
     render(<TeamsPanel api={apiMock(calls)} user={lead} />);
+    await screen.findByText("Build team");
+    expect(screen.queryByLabelText("Team name")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add team" })).toBeNull();
+  });
+
+  it("creates a team with the plus icon button", async () => {
+    const calls = [];
+    render(<TeamsPanel api={apiMock(calls)} user={admin} />);
 
     fireEvent.change(await screen.findByLabelText("Team name"), {
       target: { value: "New team" },
@@ -504,7 +513,7 @@ describe("TeamsPanel", () => {
         };
       throw new Error(`unexpected ${path}`);
     });
-    render(<TeamsPanel api={api} user={lead} />);
+    render(<TeamsPanel api={api} user={admin} />);
 
     fireEvent.click(
       await screen.findByRole("button", {
@@ -551,7 +560,7 @@ describe("TeamsPanel", () => {
         });
       return Promise.reject(new Error(`unexpected ${path}`));
     });
-    render(<TeamsPanel api={api} user={lead} />);
+    render(<TeamsPanel api={api} user={admin} />);
 
     fireEvent.change(screen.getByLabelText("Team name"), {
       target: { value: "Second team" },

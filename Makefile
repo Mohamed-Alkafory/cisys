@@ -1,4 +1,4 @@
-.PHONY: all clean run test lint check build package docs platform-start platform-stop reset frontend format format-check checkstyle setup full
+.PHONY: all clean run build-info test lint check build package docs platform-start platform-stop reset frontend format format-check checkstyle setup full
 
 all: clean lint run
 
@@ -44,10 +44,15 @@ package: build
 clean:
 	@mvn clean
 
+# Writes target/classes/git.properties (version and commit) for the admins' footer.
+# Every Maven build does this too; run it on its own to refresh a running dev server.
+build-info:
+	@mvn -B -q git-commit-id:revision
+
 # Runs the frontend and the backend together; stopping either way stops both.
 # The shell waits on the backend so it can act on signals right away, and the
 # backend keeps the terminal's input (fd 3) for the Quarkus console keys.
-run: frontend
+run: frontend build-info
 	@exec 3<&0; \
 	npm --prefix src/frontend run dev </dev/null & \
 	frontend_pid=$$!; \
