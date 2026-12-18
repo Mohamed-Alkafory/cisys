@@ -140,7 +140,7 @@ export default function BrandingPanel({ branding, save }) {
               {[
                 ["headerColor", "Header and footer"],
                 ["headingColor", "Heading"],
-                ["buttonColor", "Buttons"],
+                ["buttonColor", "Button"],
               ].map(([key, label]) => (
                 <div className="form-field" key={key}>
                   <Label htmlFor={key}>{label} color</Label>

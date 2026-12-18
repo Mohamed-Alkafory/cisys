@@ -8,12 +8,12 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Check,
   ChevronLeft,
   ChevronRight,
   KeyRound,
   Pencil,
   Plus,
+  Save,
   Trash2,
   Users,
   X,
@@ -519,7 +519,7 @@ export default function UsersPanel({ api, user, tabs }) {
                                 title="Save user"
                                 aria-label={`Save ${u.username}`}
                               >
-                                <Check size={16} aria-hidden="true" />
+                                <Save size={16} aria-hidden="true" />
                               </Button>
                               <Button
                                 type="button"

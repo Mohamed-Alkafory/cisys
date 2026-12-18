@@ -100,6 +100,39 @@ class ProjectTeamAssignmentResourceTest {
         });
   }
 
+  private static boolean teamEditable(Long projectId) {
+    return given()
+        .when()
+        .get("/api/projects")
+        .then()
+        .statusCode(200)
+        .extract()
+        .jsonPath()
+        .getBoolean("find { it.id == " + projectId + " }.teamEditable");
+  }
+
+  @Test
+  @TestSecurity(user = "member", roles = "member")
+  @JwtSecurity(claims = @Claim(key = "sub", value = "member-id"))
+  void onlyADirectLeadMayChangeTheTeam() {
+    Long project = project("lead-id");
+    Long team = team("lead-id", "member-id", ProjectMember.TeamRole.LEAD);
+    QuarkusTransaction.requiringNew().run(() -> Project.<Project>findById(project).teamId = team);
+
+    // A lead only through the team is told up front that the team cannot be changed.
+    assertEquals(false, teamEditable(project));
+    given()
+        .contentType("application/json")
+        .body("{\"teamId\":null}")
+        .when()
+        .put("/api/projects/" + project + "/team-assignment")
+        .then()
+        .statusCode(403);
+
+    directMember(project, "member-id");
+    assertEquals(true, teamEditable(project));
+  }
+
   @Test
   @TestSecurity(user = "lead", roles = "lead")
   @JwtSecurity(claims = @Claim(key = "sub", value = "lead-id"))

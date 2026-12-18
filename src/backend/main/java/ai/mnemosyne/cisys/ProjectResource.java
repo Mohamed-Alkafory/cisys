@@ -144,7 +144,8 @@ public class ProjectResource {
       @JsonInclude(JsonInclude.Include.NON_NULL) String credentialRef,
       Long teamId,
       @JsonInclude(JsonInclude.Include.NON_NULL) String teamName,
-      boolean cache) {}
+      boolean cache,
+      boolean teamEditable) {}
 
   private ProjectResponse response(Project p) {
     return response(p, null);
@@ -154,18 +155,35 @@ public class ProjectResource {
     boolean admin = identity.hasRole("admin");
     String name =
         p.teamId == null ? null : teamNames != null ? teamNames.get(p.teamId) : teamName(p.teamId);
+    String caller = subject();
+    ProjectMember.TeamRole role = admin ? null : ProjectRoles.of(p.id, caller);
+    boolean owned = caller.equals(p.ownerSubject);
     return new ProjectResponse(
         p.id,
         p.name,
         p.repositoryUrl,
         p.privateRepository,
-        admin ? "ADMIN" : roleName(ProjectRoles.of(p.id, subject())),
-        subject().equals(p.ownerSubject),
+        admin ? "ADMIN" : roleName(role),
+        owned,
         admin ? p.ownerSubject : null,
         admin ? p.credentialRef : null,
         p.teamId,
         name,
-        p.cache);
+        p.cache,
+        teamEditable(p, caller, admin, owned, role));
+  }
+
+  /**
+   * Whether the caller may change the project's team: the same rule as {@link #changeTeam}. A lead
+   * only through the team may not, so the direct role is read only for an effective lead.
+   */
+  private static boolean teamEditable(
+      Project p, String caller, boolean admin, boolean owned, ProjectMember.TeamRole role) {
+    if (admin || owned) {
+      return true;
+    }
+    return role == ProjectMember.TeamRole.LEAD
+        && ProjectMember.roleOf(p.id, caller) == ProjectMember.TeamRole.LEAD;
   }
 
   private static Map<Long, String> teamNames(List<Project> projects) {
@@ -614,10 +632,8 @@ public class ProjectResource {
     if (!admin && input.credentialRef() != null && !input.credentialRef().isBlank()) {
       throw new ForbiddenException();
     }
-    // Only global admins decide who can see a project and its build logs.
-    if (!admin && input.privateRepository() != previousPrivate) {
-      throw new ForbiddenException();
-    }
+    // A project's LEADs and global admins both decide who can see it and its build logs; making it
+    // public clears the credential below, so a lead cannot expose it under another visibility.
     // A lead must not carry the admin-set credential to a new repository.
     p.name = name;
     p.repositoryUrl = url;

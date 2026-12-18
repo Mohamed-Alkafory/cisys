@@ -2,7 +2,7 @@
 
 # Branding
 
-**Branding** changes how the installation looks. Only an Admin can save branding; every signed-in user sees the result after refreshing.
+**Branding** changes how the installation looks. Only an Admin can save branding; everyone, including visitors on the public front page, sees the result after refreshing.
 
 ![Branding settings](images/branding.png){ width=100% }
 

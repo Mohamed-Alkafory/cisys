@@ -876,7 +876,7 @@ class ProjectResourceTest {
   @Test
   @TestSecurity(user = "lead", roles = "lead")
   @JwtSecurity(claims = {@Claim(key = "sub", value = "lead-id")})
-  void leadCannotMakeAPrivateProjectPublic() {
+  void leadMakesAPrivateProjectPublic() {
     Long id = project("lead-id", true);
     String url = "https://github.com/org/lead-public-" + java.util.UUID.randomUUID() + ".git";
     given()
@@ -890,15 +890,16 @@ class ProjectResourceTest {
         .when()
         .put("/api/projects/" + id)
         .then()
-        .statusCode(403);
+        .statusCode(200)
+        .body("privateRepository", equalTo(false));
     QuarkusTransaction.requiringNew()
-        .run(() -> assertTrue(Project.<Project>findById(id).privateRepository));
+        .run(() -> assertFalse(Project.<Project>findById(id).privateRepository));
   }
 
   @Test
   @TestSecurity(user = "lead", roles = "lead")
   @JwtSecurity(claims = {@Claim(key = "sub", value = "lead-id")})
-  void leadCannotMakeAPublicProjectPrivate() {
+  void leadMakesAPublicProjectPrivate() {
     Long id = project("lead-id", false);
     String url = "https://github.com/org/lead-private-" + java.util.UUID.randomUUID() + ".git";
     given()
@@ -912,9 +913,10 @@ class ProjectResourceTest {
         .when()
         .put("/api/projects/" + id)
         .then()
-        .statusCode(403);
+        .statusCode(200)
+        .body("privateRepository", equalTo(true));
     QuarkusTransaction.requiringNew()
-        .run(() -> assertFalse(Project.<Project>findById(id).privateRepository));
+        .run(() -> assertTrue(Project.<Project>findById(id).privateRepository));
   }
 
   @Test

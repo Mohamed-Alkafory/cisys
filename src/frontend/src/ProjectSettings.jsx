@@ -92,7 +92,8 @@ export default function ProjectSettings({
   const [originalSchedules, setOriginalSchedules] = useState(null);
   const [draftSchedules, setDraftSchedules] = useState(null);
   const [scheduleLoadError, setScheduleLoadError] = useState("");
-  // Null until the first load; the Schedules tab only exists while scheduled builds are on.
+  // Null until the first load. While scheduled builds are off the Schedules tab is shown only
+  // when the project still has schedules, and then only to remove them.
   const [schedulesEnabled, setSchedulesEnabled] = useState(null);
   const [branches, setBranches] = useState(null);
 
@@ -284,6 +285,10 @@ export default function ProjectSettings({
       ? diffSchedules(originalSchedules, draftSchedules)
       : null;
   const schedulesDirty = schedulePlan?.changed ?? false;
+  const showSchedules =
+    schedulesEnabled ||
+    (schedulesEnabled === false &&
+      ((originalSchedules?.length ?? 0) > 0 || tab === "schedules"));
   const secretsDirty = secretsChanged(originalSecrets, draftSecrets);
   const dirty =
     repoDirty ||
@@ -764,7 +769,7 @@ export default function ProjectSettings({
           <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="team">{t("projects.team")}</TabsTrigger>
           <TabsTrigger value="secrets">Secrets</TabsTrigger>
-          {schedulesEnabled && (
+          {showSchedules && (
             <TabsTrigger value="schedules">Schedules</TabsTrigger>
           )}
           <TabsTrigger value="webhooks">{t("webhooks.tab")}</TabsTrigger>
@@ -838,7 +843,6 @@ export default function ProjectSettings({
                       id="settings-private"
                       type="checkbox"
                       checked={priv}
-                      disabled={!isAdmin}
                       onChange={(e) => setPriv(e.target.checked)}
                     />
                   </span>
@@ -848,12 +852,21 @@ export default function ProjectSettings({
                   <select
                     id="settings-team"
                     value={teamId}
+                    disabled={project.teamEditable === false}
+                    aria-describedby={
+                      project.teamEditable === false
+                        ? "settings-team-locked"
+                        : undefined
+                    }
                     onChange={(e) => setTeamId(e.target.value)}
                   >
                     <option value="">{t("projects.teamNone")}</option>
                     {teams
                       .filter(
-                        (teamOption) => isAdmin || teamOption.role === "LEAD",
+                        (teamOption) =>
+                          isAdmin ||
+                          teamOption.role === "LEAD" ||
+                          teamOption.id === project.teamId,
                       )
                       .map((teamOption) => (
                         <option key={teamOption.id} value={teamOption.id}>
@@ -861,6 +874,11 @@ export default function ProjectSettings({
                         </option>
                       ))}
                   </select>
+                  {project.teamEditable === false && (
+                    <p id="settings-team-locked" className="field-hint">
+                      {t("projects.teamLocked")}
+                    </p>
+                  )}
                 </div>
                 {showCredential && (
                   <div className="form-field">
@@ -934,7 +952,7 @@ export default function ProjectSettings({
             busy={busy}
           />
         </TabsContent>
-        {schedulesEnabled && (
+        {showSchedules && (
           <TabsContent
             value="schedules"
             forceMount
@@ -950,6 +968,7 @@ export default function ProjectSettings({
               loadError={scheduleLoadError}
               onRetry={() => setScheduleLoadError("")}
               busy={busy}
+              removeOnly={schedulesEnabled === false}
               form={tab === "schedules" ? "project-settings-form" : undefined}
             />
           </TabsContent>

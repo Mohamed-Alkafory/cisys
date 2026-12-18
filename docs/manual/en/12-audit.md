@@ -40,6 +40,12 @@ Every event stores a snapshot of the actor, the project and the target, so the e
 | `project.webhook.update` | A webhook's URL or events change. Details name the changed fields. |
 | `project.webhook.secret.rotate` | A webhook's signing secret is replaced. |
 | `project.webhook.delete` | A webhook is removed, together with its delivery history. |
+| `project.secrets.update` | A project's secrets change. Details hold the names added, changed and removed, never the values. |
+| `project.schedule.create` | A build schedule is added. The target type is `BUILD_SCHEDULE`; details hold the branch, cron expression and time zone. |
+| `project.schedule.update` | A build schedule changes. |
+| `project.schedule.pause` | A build schedule is paused. |
+| `project.schedule.resume` | A build schedule is resumed. |
+| `project.schedule.delete` | A build schedule is removed. |
 | `user.create` | A user is created in Keycloak and assigned projects. |
 | `user.update` | A user's profile, role, enabled flag or project assignments change. |
 | `user.password.reset` | An administrator or scoped lead resets a user's temporary password. |
@@ -52,6 +58,9 @@ Every event stores a snapshot of the actor, the project and the target, so the e
 | `settings.performance.update` | Build memory, CPU and process limits change. |
 | `settings.polling.update` | Automatic-build settings change. |
 | `settings.pullrequests.update` | Pull request builds are enabled or disabled. |
+| `settings.schedules.update` | Scheduled builds are turned on or off. Details hold `enabledBefore` and `enabledAfter`. |
+| `report.plugin.set` | A report type is set up under **Settings** → **Reports**. The target type is `REPORT_PLUGIN`; details hold the type and class. |
+| `report.plugin.delete` | A report type is removed. |
 | `branding.update` | Branding changes. Details name the changed fields; logo and background bytes are never stored. |
 | `image.allowlist.update` | The allowed build images change. |
 | `image.pull` | An administrator pulls an image into the local runtime. |
@@ -64,12 +73,12 @@ Every event stores a snapshot of the actor, the project and the target, so the e
 | `article.update` | An article's title or body changes. |
 | `article.delete` | An article is deleted. |
 | `build.start` | A manual build is queued. |
-| `build.rerun` | A successful or failed build is rerun. |
+| `build.rerun` | A finished build (passed, failed or cancelled) is rerun. |
 | `build.pin` | A build is pinned. |
 | `build.unpin` | A build is unpinned. |
 | `build.cancel` | A queued or running build is cancelled. |
 
-Comments (create, edit and delete), webhook deliveries, anonymous reads, failed sign-ins and ordinary read requests are intentionally not audited. Failed sign-ins happen in Keycloak and are available from its own event log.
+Comments (create, edit and delete), notification preferences, automatic, pull request and scheduled builds, webhook deliveries, anonymous reads, failed sign-ins and ordinary read requests are intentionally not audited. Failed sign-ins happen in Keycloak and are available from its own event log.
 
 ## Outcomes and refused calls
 
@@ -115,7 +124,7 @@ Denied and failed events are also best-effort and never replace the original res
 
 There is **no automatic audit retention or deletion**. Every recorded action adds a row, so the table grows with administrative activity, build starts and reruns, and user changes. Database details are indexed by time, actor, action, project, outcome and target.
 
-Expected scale is modest: a busy instance that queues 100 builds per day writes roughly 36,000 build rows a year, and administrative, user, project and settings changes add a few thousand more. A small team usually stays in the tens of thousands of rows; a large installation with many builds and frequent reruns can reach low millions per year. Search uses case-insensitive `LIKE '%term%'`, which cannot use a B-tree index, so very large tables make search slower. Keep the table at a size operators are comfortable searching by archiving old rows, and narrow a search with the action, actor, project, outcome or date filters.
+Expected scale is modest: a busy instance where people start 100 builds per day by hand writes roughly 36,000 build rows a year, and administrative, user, project and settings changes add a few thousand more. A small team usually stays in the tens of thousands of rows; a large installation with many builds and frequent reruns can reach low millions per year. Search uses case-insensitive `LIKE '%term%'`, which cannot use a B-tree index, so very large tables make search slower. Keep the table at a size operators are comfortable searching by archiving old rows, and narrow a search with the action, actor, project, outcome or date filters.
 
 Operators should:
 
@@ -146,7 +155,7 @@ Rows are append-only from the application's point of view: the API exposes no wr
 
 ## Reading the log
 
-The **Audit** page lists events newest first. Use the search box (summary, action, actor, project and target names), the action field, and the outcome, target type, from and to filters. A search term must be at least 2 characters; blank search is ignored. Select an event to see its full redacted details and request metadata. The list pages 50 events at a time and shows the total number of matching events.
+The **Audit** page lists events newest first. Use the search box (summary, action, actor, project and target names), the action field, and the outcome, target type, from and to filters. A search term must be at least 2 characters; blank search is ignored. Select an event to see its full redacted details and request metadata. The list shows 25, 50 (the default) or 100 events a page and shows the total number of matching events.
 
 The API is admin-only:
 

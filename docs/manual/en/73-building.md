@@ -6,6 +6,15 @@
 
 [**cisys**][cisys] uses [Quarkus][quarkus] for the backend and a [Vite][vite] dev server for the React frontend. They are started separately.
 
+It needs Java 25 or later, Maven, Node.js 24 and npm, and Docker Compose or Podman with Compose. Building the manual also needs Pandoc with the Eisvogel template.
+
+In development the services listen on
+
+* `http://localhost:6173` - the frontend (Vite)
+* `http://localhost:9080` - the backend API, with a Java debugger on port 6005
+* `http://localhost:9180` - Keycloak
+* `127.0.0.1:6432` - PostgreSQL, database, user and password `cisys`
+
 Start the support services from the repository root
 
 ```sh
@@ -45,7 +54,7 @@ when you need to clear `target/` and force a fresh rebuild.
 make test
 ```
 
-The backend tests run against a PostgreSQL container started by Quarkus Dev Services, so Docker or Podman must be running; they do not need Keycloak or the `make platform-start` database. cisys supports PostgreSQL only. `make test` runs the frontend lint (`npm run lint`) followed by the backend tests. The Husky `pre-commit` hook runs ESLint on staged frontend files; there is no `pre-push` hook. Bypass the hook once with `--no-verify`.
+The backend tests run against a PostgreSQL container started by Quarkus Dev Services, so Docker or Podman must be running; they do not need Keycloak or the `make platform-start` database. cisys supports PostgreSQL only. `make test` runs the frontend lint (`npm run lint`), the formatting check, Checkstyle and then the backend tests. The frontend Vitest tests run with `npm --prefix src/frontend run test`, or as part of `make check`. The Husky `pre-commit` hook runs ESLint on staged frontend files; there is no `pre-push` hook. Bypass the hook once with `--no-verify`.
 
 ## Production build
 
@@ -53,7 +62,11 @@ The backend tests run against a PostgreSQL container started by Quarkus Dev Serv
 make package
 ```
 
-This builds the backend into `target/quarkus-app` and the frontend into `src/frontend/dist`. The **Installing** chapter covers running them.
+This builds the backend into `target/quarkus-app` and the frontend into `src/frontend/dist`. Build from a Git checkout: the version and commit shown to admins in the footer come from it. The **Installing** chapter covers running them.
+
+## PostgreSQL upgrades
+
+The development database runs PostgreSQL 19. The image keeps each major version's data in its own directory of the `cisys-postgres` volume, and PostgreSQL 19 does not start while the volume still holds PostgreSQL 18 data. Either start fresh with `make reset`, which deletes the local data, or dump the database with a temporary PostgreSQL 18 container and restore it into PostgreSQL 19 before starting cisys; `docs/BUILDING.md` lists the commands.
 
 ## Makefile
 
@@ -63,11 +76,15 @@ The targets are
 * `setup` - Install frontend dependencies and the Git hooks
 * `clean` - Clean
 * `lint` - Run the frontend ESLint check
-* `check` - Run the frontend checks (lint and build), as CI does
+* `check` - Run the frontend checks (lint, Vitest tests and build), as CI does
+* `format` - Format the backend (OpenRewrite and google-java-format) and the frontend (Prettier)
+* `format-check` - Check the formatting without changing anything, as CI does
+* `checkstyle` - Run the Checkstyle rules in `checkstyle.xml`
 * `build` - Build the frontend
 * `package` - Build the frontend and the backend for an install
-* `run` - Run the backend and the frontend in development mode
-* `test` - Run the frontend lint and the backend test cases
+* `build-info` - Write the version and commit that admins see in the footer to `target/classes/git.properties`; every Maven build does this too
+* `run` - Run the backend and the frontend in development mode, after `build-info`
+* `test` - Run the frontend lint, the formatting check, Checkstyle and the backend test cases
 * `docs` - Generate the manual
 * `platform-start` - Start compose services (PostgreSQL + Keycloak)
 * `platform-stop` - Stop the compose services

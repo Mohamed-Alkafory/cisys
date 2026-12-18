@@ -53,6 +53,8 @@ export default function ProjectSchedules({
   loadError,
   onRetry,
   busy,
+  // Scheduled builds are off: the server only accepts removals, so nothing else can be changed.
+  removeOnly = false,
   form, // the settings form, only while this tab is shown so hidden rows never block its Save
 }) {
   const counter = useRef(0);
@@ -81,7 +83,7 @@ export default function ProjectSchedules({
     <Card className="project-card">
       <CardHeader>
         <CardTitle>Schedules</CardTitle>
-        {draft && !loadError && (
+        {draft && !loadError && !removeOnly && (
           <CardAction>
             <Button
               type="button"
@@ -98,6 +100,12 @@ export default function ProjectSchedules({
         )}
       </CardHeader>
       <CardContent>
+        {removeOnly && !loadError && (
+          <p className="field-hint mb-3">
+            Scheduled builds are turned off under Settings → Builds. These
+            schedules do not run and can only be removed.
+          </p>
+        )}
         {loadError ? (
           <div className="error-message" role="alert">
             <span className="block">{loadError}</span>
@@ -149,7 +157,7 @@ export default function ProjectSchedules({
                       maxLength="150"
                       required
                       value={row.branch}
-                      disabled={busy}
+                      disabled={busy || removeOnly}
                       placeholder="main"
                       onChange={(e) =>
                         update(row.key, "branch", e.target.value)
@@ -162,7 +170,7 @@ export default function ProjectSchedules({
                       maxLength="100"
                       required
                       value={row.cron}
-                      disabled={busy}
+                      disabled={busy || removeOnly}
                       placeholder="0 2 * * *"
                       onChange={(e) => update(row.key, "cron", e.target.value)}
                     />
@@ -172,7 +180,7 @@ export default function ProjectSchedules({
                       list="schedule-zones"
                       maxLength="64"
                       value={row.timeZone}
-                      disabled={busy}
+                      disabled={busy || removeOnly}
                       placeholder="UTC"
                       onChange={(e) =>
                         update(row.key, "timeZone", e.target.value)
@@ -197,7 +205,7 @@ export default function ProjectSchedules({
                         type="button"
                         variant="outline"
                         size="icon"
-                        disabled={busy}
+                        disabled={busy || removeOnly}
                         title={paused ? "Resume schedule" : "Pause schedule"}
                         aria-label={
                           paused

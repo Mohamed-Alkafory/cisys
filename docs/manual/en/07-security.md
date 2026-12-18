@@ -24,9 +24,11 @@ The backend validates the access token, reads roles from `realm_access/roles` an
 
 4. Keycloak redirects you back to cisys.
 
-To sign out, use the sign-out control in the header. You return to the public front page.
+To sign out, select **Sign out** in the account menu (the user icon) in the header. You return to the public front page.
 
 ## Public front page
+
+![Public front page](images/front-page.png){ width=100% }
 
 Visitors who are not signed in see the public front page. A bar at the top shows statistics for the public projects of the instance:
 
@@ -44,6 +46,10 @@ Private projects and their builds are never shown or counted, and the page does 
 
 When you are signed in, `/` is your home page; click the logo in the header to return to it. The projects list is at `/projects`.
 
+![Administration, Admin view](images/home-admin.png){ width=100% }
+
+![Home page, Member view](images/home-member.png){ width=100% }
+
 * Administrators see **Administration**: one tile for each area (Projects, Images, Users, Audit, Queue, Reports, Settings, Articles and Manual) with a figure for it, such as the number of projects or the builds running and queued. The header has no page links for administrators; the tiles replace them.
 * Other users see the same layout as the public front page, over the projects they own or are a member of, directly or through a team, private projects included: the statistics bar, their projects on the left, each with an open (public) or closed (private) lock icon, and the newest builds of those projects on the right, ten to a page.
 
@@ -51,11 +57,15 @@ Only administrators see the **Manual** icon in the header. Administrators also s
 
 ## Development accounts
 
-* Member: `member` / `member`. Lands on a home page with statistics, their own projects (public and private) and the latest builds in them. Can view public projects and the private projects they are assigned to, read build logs, and start and comment on builds in their projects. Cannot create or edit projects.
-* Lead: `lead` / `lead`. Everything a member can do, plus: create projects; manage any project they are a lead of (edit it, start, pin and cancel its builds, and manage its members); manage the teams they are a `LEAD` of; see the users in their projects under **Users**; and build cross-project **Reports**.
+* Member: `member` / `member`. Lands on a home page with statistics, their own projects (public and private) and the latest builds in them. Can view public projects and the private projects they are assigned to, read build logs, and start, re-run and comment on builds in their projects. Cannot create projects, and edits only the projects where they hold a `LEAD` row.
+* Lead: `lead` / `lead`. Everything a member can do, plus: create projects; manage any project they are a lead of (edit it, switch it between public and private, start, pin and cancel its builds, and manage its members); manage the teams they are a `LEAD` of; create members and assign them to their projects, and set their temporary passwords, under **Users**; and build cross-project **Reports**.
 * Admin: `admin` / `admin`. Manages the instance. Lands on the **Administration** page with tiles for Projects, Images, Users, Audit, Queue, Reports, Settings, Articles and Manual. Can see and manage every project, user and team, create teams, delete projects, manage build images, branding and settings, and read the audit log and build queue. Only admins see the **Manual** and the server version and commit in the footer.
 
-These credentials, HTTP, and Keycloak development mode are for a trusted local machine only and must be replaced for any shared server.
+These credentials, HTTP, and Keycloak development mode are for a trusted local machine only and must be replaced for any shared server. A production build refuses to start while `DB_PASSWORD` or `KEYCLOAK_ADMIN_CLIENT_SECRET` is blank or still the development value, or while proxy forwarding is on without `TRUSTED_PROXIES`.
+
+Anonymous requests (the front page, public project pages, their logs and the public statistics) are rate limited per client: 120 requests per 60 seconds by default (`cisys.public.rate-limit.requests`, `cisys.public.rate-limit.window-seconds`, `cisys.public.rate-limit.max-clients`; `0` requests turns it off). A client over the limit gets `429` with `Retry-After`. Behind a reverse proxy, configure proxy forwarding, or every visitor shares one limit.
+
+With `cisys.session.invalidate-on-shutdown` (`SESSION_INVALIDATE_ON_SHUTDOWN`, default `false`) cisys signs every user out of the realm when it stops.
 
 ## Authorization
 
@@ -74,12 +84,12 @@ Team repository tokens, webhook signing secrets and project build secrets are st
 contrib/cisys-admin master-key -g
 ```
 
-* `-g` generates a random 64-character key. Without it the key is read from `CISYS_MASTER_KEY`, or you are prompted. A key must have at least 8 characters.
+* `-g` generates a random 64-character key. Without it the key is read from `CISYS_MASTER_KEY`, or you are prompted. A key must have at least 8 characters and at most 8191 bytes.
 * The directory is created with mode `0700` and the file with `0600`. cisys refuses the file if it or its directory is accessible to group or others.
 * An existing file is never replaced. Set `CISYS_MASTER_KEY_FILE` to use another path, for both the command and the server.
 * The file holds the key and a random salt in base64. cisys derives the AES-256 key with PBKDF2-HMAC-SHA256 and 600,000 iterations the first time it is needed and keeps it in memory.
 
-cisys starts without the file, but team tokens cannot be saved (`503`) and webhooks cannot be added or rotated until it exists; it is picked up without a restart. Back the file up and keep it private. If it is lost or replaced, re-enter the team tokens and project secrets, and rotate the webhook secrets. When upgrading from `CISYS_SECRET_KEY`, create the file and keep `CISYS_SECRET_KEY` set until cisys has restarted once: it re-encrypts the stored tokens and webhook secrets with the master key at startup, and webhook secrets do not change.
+cisys starts without the file, but team tokens and project secrets cannot be saved (`503`) and webhooks cannot be added or rotated (`400`) until it exists; a new file is picked up without a restart, while a replaced file takes effect after a restart. Back the file up and keep it private. If it is lost or replaced, re-enter the team tokens and project secrets, and rotate the webhook secrets. When upgrading from `CISYS_SECRET_KEY`, create the file and keep `CISYS_SECRET_KEY` set until cisys has restarted once: it re-encrypts the stored tokens and webhook secrets with the master key at startup, and webhook secrets do not change.
 
 ## Audit log
 

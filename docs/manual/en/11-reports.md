@@ -2,31 +2,33 @@
 
 # Reports
 
-**Reports** sum up the builds of several projects. Open them with **Reports** in the header, or, as an administrator, with the **Reports** tile on the home page. They are for users with the `lead` or `admin` realm role:
+**Reports** sum up the builds of several projects. Leads open them with **Reports** in the header, admins with the **Reports** tile on the Administration home page. They are for users with the `lead` or `admin` realm role:
 
 - **Admins** see every project.
 - **Leads** see projects where they have effective project `LEAD` access, either directly or through the project's team. Projects where they are only a `MEMBER` are left out.
 
 ## Layout
 
-The page has two tabs, and the filters above them apply to both:
+The page has two tabs below one filter bar:
 
 - **Overview**: the totals and the summary tables (projects, triggers, branches and recent failures).
 - **Trends**: the charts, the duration histogram, the slowest projects and branches, and the flaky revisions.
 
 ## Filters
 
-| Filter  | Values                                                   |
-| :------ | :------------------------------------------------------- |
-| Project | All projects, or one of them                             |
-| Period  | Last 7 days, last 30 days (default), last year, all time |
+| Filter   | Values                                                   |
+| :------- | :------------------------------------------------------- |
+| Project  | All projects, or one of them                             |
+| Period   | Last 7 days, last 30 days (default), last year, all time |
+| Bucket   | Automatic (default), daily, weekly                       |
+| From, To | Optional dates that replace the period                   |
 
-A build counts toward the period it was requested in.
+Project and Period apply to both tabs; Bucket, From and To apply only to **Trends**. **Automatic** uses daily buckets for the last 7 or 30 days and for a custom range of up to 62 days, and weekly buckets otherwise. From and To are whole UTC days. A build counts toward the period it was requested in.
 
 ## Contents
 
 - **Totals**: builds, passed, failed, cancelled, success rate and average duration.
-- **Projects**: the same figures per project.
+- **Projects**: builds, passed, failed, cancelled, active (queued or running), success rate and average duration per project.
 - **Triggers**: the same figures per trigger (manual, poll, pull request, schedule).
 - **Branches**: the same figures for the 20 busiest branches, shown only when a single project is selected.
 - **Recent failures**: the last 20 failed builds, each linking to its build page.
@@ -37,16 +39,9 @@ The success rate is passed / (passed + failed), so cancelled, queued and running
 
 ## Build trends
 
-The **Trends** tab shows the same figures over time, together with a duration histogram, the slowest projects and branches and the flaky revisions. The charts follow the same project and period filters as the overview.
+The **Trends** tab shows the same figures over time, together with a duration histogram, the slowest projects and branches and the flaky revisions. The charts follow the project and period filters, and the Bucket, From and To filters. Trend results are cached for 30 seconds, so a new build can take that long to appear.
 
 The charts are drawn by a small built-in SVG component; **Reports does not use a charting library**. They have labelled axes, light gridlines and a hover or keyboard-focus tooltip with the exact values. Build volume, the duration histogram and the per-trigger split are bar charts (the trigger split is stacked); success rate, durations and queue wait are line charts. Each chart has a **Show data** toggle that reveals the same figures as a table, which is also the accessible fallback for the chart.
-
-| Filter   | Values                                                   |
-| :------- | :------------------------------------------------------- |
-| Project  | All projects, or one of them                             |
-| Period   | Last 7 days, last 30 days (default), last year, all time |
-| Bucket   | Automatic (default), daily, weekly                       |
-| From, To | Optional dates that replace the period                   |
 
 A range whose From date is after its To date, or a date that is not a valid ISO date, is rejected with a clear message; **Clear dates** removes a custom range and returns to the period preset.
 
@@ -67,7 +62,7 @@ Trends only cover builds that retention has not deleted: the **Build retention**
 
 ## PDF export
 
-The export button downloads the same report, with the same filters, as a PDF. The PDF includes the rendered charts (build volume, success rate, durations, queue wait, the per-trigger split and the duration histogram) as well as the trend tables (volume per bucket, the duration histogram, the slowest projects and branches, and the flaky revisions) alongside the summary.
+**Export PDF** downloads the report for the selected project and period as a PDF; its charts use the automatic bucket, and Bucket, From and To are ignored. The PDF includes the rendered charts (build volume, success rate, durations, queue wait, the per-trigger split and the duration histogram) as well as the trend tables (volume per bucket, the duration histogram, the slowest projects and branches, and the flaky revisions) alongside the summary.
 
 The backend draws the charts with Java's AWT, so the backend host needs fontconfig and at least one installed font; without them the export fails. The chart labels use Red Hat Text, the typeface of the UI, when it is installed (on Fedora, `redhat-text-fonts`), and the system's sans-serif font otherwise.
 

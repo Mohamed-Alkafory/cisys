@@ -176,7 +176,7 @@ describe("ProjectSettings", () => {
     expect(screen.queryByText("Automatic builds")).toBeNull();
   });
 
-  it("does not let a lead make a private project public", () => {
+  it("lets a lead make a private project public", () => {
     renderSettings(
       vi.fn(async () => []),
       {
@@ -184,12 +184,35 @@ describe("ProjectSettings", () => {
         privateRepository: true,
       },
     );
-    expect(screen.getByLabelText("Private project").disabled).toBe(true);
+    expect(screen.getByLabelText("Private project").disabled).toBe(false);
   });
 
-  it("does not let a lead make a public project private", () => {
+  it("locks the team for a lead only through the team", () => {
+    renderSettings(
+      vi.fn(async () => []),
+      {
+        ...project(),
+        teamEditable: false,
+      },
+    );
+    expect(screen.getByRole("combobox", { name: "Team" }).disabled).toBe(true);
+    screen.getByText(/direct project lead can change the team/);
+  });
+
+  it("lets a direct lead change the team", () => {
+    renderSettings(
+      vi.fn(async () => []),
+      {
+        ...project(),
+        teamEditable: true,
+      },
+    );
+    expect(screen.getByRole("combobox", { name: "Team" }).disabled).toBe(false);
+  });
+
+  it("lets a lead make a public project private", () => {
     renderSettings(vi.fn(async () => []));
-    expect(screen.getByLabelText("Private project").disabled).toBe(true);
+    expect(screen.getByLabelText("Private project").disabled).toBe(false);
   });
 
   it("lets an admin make a private project public", () => {
@@ -720,12 +743,12 @@ describe("ProjectSettings team assignment", () => {
     );
   });
 
-  it("does not let a LEAD make a private project public", () => {
+  it("lets a LEAD make a private project public", () => {
     renderUnified(apiMock([], led), {
       ...project(),
       privateRepository: true,
     });
-    expect(screen.getByLabelText("Private project").disabled).toBe(true);
+    expect(screen.getByLabelText("Private project").disabled).toBe(false);
   });
 
   it("leaves the private switch enabled for an admin", () => {
@@ -738,9 +761,9 @@ describe("ProjectSettings team assignment", () => {
     expect(screen.getByLabelText("Private project").disabled).toBe(false);
   });
 
-  it("does not let a LEAD make a public project private", () => {
+  it("lets a LEAD make a public project private", () => {
     renderUnified(apiMock([], led), project());
-    expect(screen.getByLabelText("Private project").disabled).toBe(true);
+    expect(screen.getByLabelText("Private project").disabled).toBe(false);
   });
 });
 
@@ -1093,8 +1116,28 @@ describe("ProjectSettings schedules", () => {
     expect((await screen.findByLabelText("Cron 1")).value).toBe("0 2 * * *");
   });
 
-  it("has no Schedules tab while scheduled builds are off", async () => {
+  it("only removes schedules while scheduled builds are off", async () => {
     const api = scheduleApi([nightly], false);
+    renderSettings(api);
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Schedules" }));
+    expect((await screen.findByLabelText("Cron 1")).disabled).toBe(true);
+    expect(screen.getByLabelText("Branch 1").disabled).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "Pause schedule 1" }).disabled,
+    ).toBe(true);
+    expect(screen.queryByRole("button", { name: "Add schedule" })).toBeNull();
+    screen.getByText(/can only be removed/);
+    fireEvent.click(screen.getByRole("button", { name: "Remove schedule 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findByText("Schedules saved.");
+    expect(api).toHaveBeenCalledWith(
+      "/projects/1/schedules/7",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
+  it("has no Schedules tab while scheduled builds are off and none exist", async () => {
+    const api = scheduleApi([], false);
     renderSettings(api);
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith("/projects/1/schedules"),

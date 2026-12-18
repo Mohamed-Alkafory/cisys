@@ -17,7 +17,9 @@
 - Private Git access through environment-variable credential references
 - Branding (name, colors, logo and background image)
 - Light and dark mode
-- Public front page for visitors who are not signed in, with aggregate statistics for public projects
+- Public front page for visitors who are not signed in: statistics, the public projects and their latest builds
+- Home page for signed-in users: the same layout over their own projects, private ones included
+- Administration home page with one tile per area for admins
 
 ## Documentation
 
@@ -49,17 +51,29 @@ Run `make` targets for the common tasks; see the Makefile section of the build g
 
 ## Screenshots
 
+### Public front page
+
+![Public front page](docs/screenshots/front-page.png)
+
 ### Keycloak sign-in
 
 ![Keycloak sign-in page](docs/screenshots/keycloak-login.png)
+
+### Home — Member view
+
+![Member home page](docs/screenshots/member-home.png)
+
+### Administration — Admin view
+
+![Administration home page](docs/screenshots/admin-home.png)
 
 ### Projects — Admin view
 
 ![Admin projects page](docs/screenshots/admin-projects.png)
 
-### Manual build configuration
+### Project builds
 
-![Manual build configuration](docs/screenshots/admin-builds.png)
+![Project page with its builds](docs/screenshots/admin-builds.png)
 
 ## Getting started
 
@@ -117,8 +131,8 @@ Open the application on port `6173`.
 
 The users defined for testing are
 
-- Member: `member` / `member`. Lands on a home page with statistics, their own projects (public and private) and the latest builds in them. Can view public projects and the private projects they are assigned to, read build logs, and start and comment on builds in their projects. Cannot create or edit projects.
-- Lead: `lead` / `lead`. Everything a member can do, plus: create projects; manage any project they are a lead of (edit it, start, pin and cancel its builds, and manage its members); manage the teams they are a `LEAD` of; see the users in their projects under **Users**; and build cross-project **Reports**.
+- Member: `member` / `member`. Lands on a home page with statistics, their own projects (public and private) and the latest builds in them. Can view public projects and the private projects they are assigned to, read build logs, and start, re-run and comment on builds in their projects. Cannot create projects, and edits only the projects where they hold a `LEAD` row.
+- Lead: `lead` / `lead`. Everything a member can do, plus: create projects; manage any project they are a lead of (edit it, switch it between public and private, start, pin and cancel its builds, and manage its members); manage the teams they are a `LEAD` of; see the users in their projects under **Users**; and build cross-project **Reports**.
 - Admin: `admin` / `admin`. Manages the instance. Lands on the **Administration** page with tiles for Projects, Images, Users, Audit, Queue, Reports, Settings, Articles and Manual. Can see and manage every project, user and team, create teams, delete projects, manage build images, branding and settings, and read the audit log and build queue. Only admins see the **Manual** and the server version and commit in the footer.
 
 The Keycloak admin console is at <http://localhost:9180/admin> with `admin` / `admin`.

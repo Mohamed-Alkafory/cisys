@@ -118,6 +118,7 @@
     "deleteConfirm": "Delete {{name}} and all of its builds? This cannot be undone.",
     "team": "Team",
     "teamNone": "No team",
+    "teamLocked": "Only an admin, the project's creator or a direct project lead can change the team.",
     "teamLabel": "Project team",
     "teamOptional": "Team (optional)",
     "teamAssignHint": "You must be a LEAD of the team to assign it."

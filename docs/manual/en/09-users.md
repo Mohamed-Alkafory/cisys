@@ -2,7 +2,7 @@
 
 # Users
 
-The **Users** page manages the people who use [**cisys**](https://github.com/mnemosyne-systems/cisys) and the projects they are assigned to. It is in the main menu for leads and admins. Users, passwords and roles are stored in Keycloak; cisys keeps only the projects each user is assigned to and their team memberships.
+The **Users** page manages the people who use [**cisys**](https://github.com/mnemosyne-systems/cisys) and the projects they are assigned to. Leads open it with **Users** in the header, admins with the **Users** tile on the Administration page. A member who is a `LEAD` of a team sees **Teams** in the header instead, which opens only the Teams section. Users, passwords and roles are stored in Keycloak; cisys keeps only the projects each user is assigned to and their team memberships.
 
 Team membership is managed separately on the **Teams** section under **Users**. Use that page to add, remove, or change team members and their roles.
 
@@ -10,7 +10,7 @@ Team membership is managed separately on the **Teams** section under **Users**. 
 
 Admins see every user and can
 
-* create a user with any role, a temporary password and any projects
+* create a user with any role and a temporary password, then assign projects with **Edit user**
 * change a user's email, names, role, projects and whether the account is enabled
 * set a temporary password
 * delete a user
@@ -19,21 +19,23 @@ Admins cannot remove their own admin role, disable themselves or delete themselv
 
 ## Leads
 
-A lead's projects are the projects the lead created or is assigned to. Leads see the users assigned to their projects and can
+A lead's projects are the projects where they are `LEAD`, directly or through the project's team. Leads see the users assigned to their projects and can
 
 * create a member, assigned to at least one of their projects
 * assign a member to, or remove a member from, their projects; searching also finds members of other projects
-* set a temporary password for a member assigned to their projects
+* set a temporary password for a member when every project the member can reach is one the lead leads
 
-Leads cannot create leads or admins, change roles or delete users, and see only their own projects in each user's assignments.
+Leads cannot create leads or admins, change roles, names, email or the enabled flag, or delete users, and see only their own projects in each user's assignments.
 
 ## Members
 
-Members have no access to the Users page.
+Members have no access to the Users section. A member who is a team `LEAD` sees only the Teams section.
 
 ## Large organizations
 
-The list is paged and can be searched by username, email or name, and filtered by role and by project. A user can be assigned to several projects at once.
+The list is a table with the user name, name, email, role and projects of each user, 50 to a page. It can be searched by username, email or name and filtered by project; admins can also filter by role. A user can be assigned to several projects at once. Users added to a project from this page get the `MEMBER` role; make someone `LEAD` on the project's **Team** tab. A user name cannot be changed.
+
+Deleting a user first removes their project and team memberships, so a user who is the last `LEAD` of a project or team cannot be deleted (`HTTP 409`).
 
 ## Temporary passwords
 

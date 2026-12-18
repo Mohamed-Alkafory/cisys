@@ -12,7 +12,8 @@ The builds still run repository code on this host, so only build trusted reposit
 
 ## Requirements
 
-* A Linux host with systemd, JDK 25, Podman, `podman-compose`, Maven and Node.js
+* A Linux host with systemd, JDK 25 as `/usr/bin/java`, Podman, `podman-compose`, Maven, Node.js 24 and Git
+* A Git checkout of cisys: the version and commit that admins see in the footer are read from it at build time
 * A DNS name for the host, with ports 80 and 443 reachable for the certificate
 
 ## Build
@@ -88,6 +89,8 @@ Open `https://<domain>`, sign in as `admin` with `CISYS_ADMIN_PASSWORD` and choo
 3. Repeat the copy commands under **Build**.
 4. Run `cd deploy && sudo podman-compose restart caddy`. Caddy keeps serving the directory it mounted at start, which the copy replaced.
 5. Run `sudo systemctl --user -M cisys@ restart cisys`. Flyway migrates the database at startup.
+
+A new PostgreSQL major version (the compose file uses PostgreSQL 19) does not start on the data of the previous one. Dump both databases with the old image first (see **Backup**), remove the old data from the `postgres` volume, start the new image, and restore both dumps with `pg_restore` before starting cisys.
 
 ## Backup
 

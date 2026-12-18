@@ -17,7 +17,7 @@ The **Member** role provides standard project access without project-management 
 
 ## Lead
 
-The **Lead** role is for people who run projects. Leads can create projects; the creator becomes the project's `LEAD` automatically. Every `LEAD` of a project can edit it, pin and unpin builds, start builds, and manage its direct members from the project's settings page (Team tab, `/<name>/settings?tab=team`): adding existing users to the project, assigning them `MEMBER` or `LEAD`, changing a member's role, and removing members. Only administrators create teams; a team's `LEAD`s then manage it.
+The **Lead** role is for people who run projects. Leads can create projects; the creator becomes the project's `LEAD` automatically. Every `LEAD` of a project can edit it, switch it between public and private, pin and unpin builds, start builds, and manage its direct members from the project's settings page (`/<name>/settings`, **Team** tab): adding existing users to the project, assigning them `MEMBER` or `LEAD`, changing a member's role, and removing members. Only administrators create teams; a team's `LEAD`s then manage it.
 
 A project always keeps at least one direct `LEAD`; removing or demoting the last one is rejected with `HTTP 409 Conflict`, even for an administrator. A project's creator is additionally protected: a project `LEAD`, including the creator themselves and any other project `LEAD`, cannot remove the creator or demote them out of `LEAD` while the creator remains `LEAD`. Only an administrator can remove or demote the creator; once that is done, the creator is managed like any other member and there is no automatic re-promotion.
 
@@ -51,13 +51,15 @@ The Member, Lead and Admin columns below refer to the caller's global Keycloak r
 | Create a project                    | no     | yes  | yes   |
 | View build history and logs         | yes    | yes  | yes   |
 | Start a build                       | assigned (MEMBER) | assigned | yes   |
-| Pin / unpin a build                 | no     | assigned | yes   |
+| Pin / unpin a build                 | if project `LEAD` | assigned (LEAD) | yes   |
 | Comment on a build                  | assigned | assigned | yes   |
 | Edit a comment                      | own, assigned | own, assigned | own |
 | Delete a comment                    | own, assigned | own; any assigned (LEAD) | yes |
 | Create, edit and delete articles    | if allowed | if allowed | yes |
-| Cancel a build                      | no     | own, or any in their project | yes |
-| Manage project team                | no     | assigned | yes   |
+| Cancel a build                      | any in a project they lead | own, or any in a project they lead | yes |
+| Re-run a build                      | assigned | assigned | yes   |
+| Edit a project and manage its team  | if project `LEAD` | assigned (LEAD) | yes   |
+| Make a project public or private    | if project `LEAD` | assigned (LEAD) | yes   |
 | View build reports                  | no     | assigned (LEAD) | yes |
 | Delete a project                    | no     | no   | yes   |
 | Use a Git credential reference      | no     | no   | yes   |
@@ -73,6 +75,7 @@ The Member, Lead and Admin columns below refer to the caller's global Keycloak r
 * In the Cancel row, the global realm `lead` role additionally allows cancelling your own requested builds regardless of project rows.
 * "own" means builds requested by the caller themselves (while holding the global `lead` realm role); "any in their project" means any build in a project where the caller is project `LEAD`, regardless of who requested it.
 * Everyone can read articles, also without signing in. Who may write them is set under Settings → General: admins only (the default), leads and admins, or all users.
-* The address of a project or build that does not exist or is not visible to the user opens the front page instead, so a private project is not revealed; the same applies to any unknown address.
+* A realm `member` who holds a project `LEAD` row, directly or through the project's team, has the same rights in that project as a lead.
+* The address of a project or build that does not exist or is not visible to the user opens the home page instead (the public front page when not signed in), so a private project is not revealed; the same applies to any unknown address.
 
 The following chapters describe the application areas in more detail.
