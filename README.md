@@ -55,10 +55,6 @@ Run `make` targets for the common tasks; see the Makefile section of the build g
 
 ![Public front page](docs/screenshots/front-page.png)
 
-### Keycloak sign-in
-
-![Keycloak sign-in page](docs/screenshots/keycloak-login.png)
-
 ### Home — Member view
 
 ![Member home page](docs/screenshots/member-home.png)
