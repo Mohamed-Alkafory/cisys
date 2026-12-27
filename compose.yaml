@@ -10,7 +10,7 @@ services:
     ports: ["127.0.0.1:6432:5432"]
     volumes: ["cisys-postgres:/var/lib/postgresql"]
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.2
+    image: quay.io/keycloak/keycloak:26.8.4
     container_name: cisys-keycloak
     command: ["start-dev", "--import-realm"]
     environment:
