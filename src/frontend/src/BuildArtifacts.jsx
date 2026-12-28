@@ -21,7 +21,7 @@ export function formatSize(bytes) {
  * The build's artifacts. Downloads go through fetch, as the API needs the bearer token; visitors
  * who are not signed in get a 401 and see nothing.
  */
-export default function BuildArtifacts({ name, buildId, load }) {
+export default function BuildArtifacts({ name, buildId, status, load }) {
   const [state, setState] = useState({ base: "", artifacts: null, error: "" });
   const base = `/project-pages/${encodeURIComponent(name)}/builds/${buildId}/artifacts`;
 
@@ -43,7 +43,7 @@ export default function BuildArtifacts({ name, buildId, load }) {
     return () => {
       live = false;
     };
-  }, [load, base]);
+  }, [load, base, status]);
 
   const artifacts = state.base === base ? state.artifacts : null;
   const error = state.base === base ? state.error : "";

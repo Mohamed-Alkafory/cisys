@@ -14,7 +14,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "./components/ui/tabs";
  * The reports the build's workflow asked for, one tab each. Text is shown as is; HTML goes in a
  * frame with an empty sandbox, so it cannot run scripts or reach the page.
  */
-export default function BuildReports({ name, buildId, load }) {
+export default function BuildReports({ name, buildId, status, load }) {
   const [state, setState] = useState({ base: "", reports: [], error: "" });
   const base = `/project-pages/${encodeURIComponent(name)}/builds/${buildId}/reports`;
 
@@ -37,7 +37,7 @@ export default function BuildReports({ name, buildId, load }) {
     return () => {
       live = false;
     };
-  }, [load, base]);
+  }, [load, base, status]);
 
   const reports = state.base === base ? state.reports : [];
   const error = state.base === base ? state.error : "";

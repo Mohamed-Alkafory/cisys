@@ -190,3 +190,48 @@ describe("ProjectBuild re-run", () => {
     expect(screen.getByText("schedule#7")).toBeTruthy();
   });
 });
+
+describe("ProjectBuild results", () => {
+  it("loads the reports and artifacts again when the build finishes", async () => {
+    let finished = false;
+    const load = vi.fn(async (path) => {
+      if (path.endsWith("/reports")) {
+        return finished
+          ? [{ name: "Tests", format: "TEXT", content: "12 passed" }]
+          : [];
+      }
+      if (path.endsWith("/artifacts")) {
+        return {
+          truncated: false,
+          files: finished ? [{ id: 1, path: "target/app.jar", size: 10 }] : [],
+        };
+      }
+      return { ...build, status: finished ? "PASSED" : "RUNNING" };
+    });
+    render(
+      <ProjectBuild
+        name="demo"
+        branch="main"
+        buildId={42}
+        load={load}
+        onBack={() => {}}
+        onOpenBuild={() => {}}
+        onNotFound={() => {}}
+      />,
+    );
+    await waitFor(() =>
+      expect(load).toHaveBeenCalledWith(
+        "/project-pages/demo/builds/42/artifacts",
+      ),
+    );
+    expect(screen.queryByText("Reports")).toBeNull();
+
+    finished = true;
+    // Refreshes an active build, like the poll does.
+    fireEvent(document, new Event("visibilitychange"));
+
+    expect(await screen.findByText("PASSED")).toBeTruthy();
+    expect(await screen.findByText("12 passed")).toBeTruthy();
+    expect(await screen.findByText("target/app.jar")).toBeTruthy();
+  });
+});

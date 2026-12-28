@@ -379,8 +379,18 @@ export default function ProjectBuild({
           />
         </CardContent>
       </Card>
-      <BuildReports name={name} buildId={build.id} load={load} />
-      <BuildArtifacts name={name} buildId={build.id} load={load} />
+      <BuildReports
+        name={name}
+        buildId={build.id}
+        status={build.status}
+        load={load}
+      />
+      <BuildArtifacts
+        name={name}
+        buildId={build.id}
+        status={build.status}
+        load={load}
+      />
       <BuildComments
         name={name}
         projectId={build.projectId}
