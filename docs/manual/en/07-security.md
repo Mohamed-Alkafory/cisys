@@ -50,7 +50,7 @@ When you are signed in, `/` is your home page; click the logo in the header to r
 
 ![Home page, Member view](images/home-member.png){ width=100% }
 
-* Administrators see **Administration**: one tile for each area (Projects, Images, Users, Audit, Queue, Reports, Settings, Articles and Manual) with a figure for it, such as the number of projects or the builds running and queued. The header has no page links for administrators; the tiles replace them.
+* Administrators see **Administration**: one tile for each area (Projects, Images, Users, Audit, Queue, Builders, Reports, Settings, Articles and Manual), each except Settings with a figure for it, such as the number of projects or the builds running and queued. The header has no page links for administrators; the tiles replace them.
 * Other users see the same layout as the public front page, over the projects they own or are a member of, directly or through a team, private projects included: the statistics bar, their projects on the left, each with an open (public) or closed (private) lock icon, and the newest builds of those projects on the right, ten to a page.
 
 Only administrators see the **Manual** icon in the header. Administrators also see the version and commit of the server in the footer.
@@ -59,7 +59,7 @@ Only administrators see the **Manual** icon in the header. Administrators also s
 
 * Member: `member` / `member`. Lands on a home page with statistics, their own projects (public and private) and the latest builds in them. Can view public projects and the private projects they are assigned to, read build logs, and start, re-run and comment on builds in their projects. Cannot create projects, and edits only the projects where they hold a `LEAD` row.
 * Lead: `lead` / `lead`. Everything a member can do, plus: create projects; manage any project they are a lead of (edit it, switch it between public and private, start, pin and cancel its builds, and manage its members); manage the teams they are a `LEAD` of; create members and assign them to their projects, and set their temporary passwords, under **Users**; and build cross-project **Reports**.
-* Admin: `admin` / `admin`. Manages the instance. Lands on the **Administration** page with tiles for Projects, Images, Users, Audit, Queue, Reports, Settings, Articles and Manual. Can see and manage every project, user and team, create teams, delete projects, manage build images, branding and settings, and read the audit log and build queue. Only admins see the **Manual** and the server version and commit in the footer.
+* Admin: `admin` / `admin`. Manages the instance. Lands on the **Administration** page with tiles for Projects, Images, Users, Audit, Queue, Builders, Reports, Settings, Articles and Manual. Can see and manage every project, user and team, create teams, delete projects, manage build images, builders, branding and settings, and read the audit log and build queue. Only admins see the **Manual** and the server version and commit in the footer.
 
 These credentials, HTTP, and Keycloak development mode are for a trusted local machine only and must be replaced for any shared server. A production build refuses to start while `DB_PASSWORD` or `KEYCLOAK_ADMIN_CLIENT_SECRET` is blank or still the development value, or while proxy forwarding is on without `TRUSTED_PROXIES`.
 

@@ -52,8 +52,7 @@ public class HomeResource {
       long builds,
       long auditEvents,
       long articles,
-      long builders,
-      String instanceName) {}
+      long builders) {}
 
   /** The admins' home page: one figure for each administration area. */
   @GET
@@ -68,7 +67,6 @@ public class HomeResource {
     } catch (RuntimeException e) {
       users = null;
     }
-    Branding branding = Project.getEntityManager().find(Branding.class, 1L);
     return new AdminSummary(
         Project.count(),
         Team.count(),
@@ -79,8 +77,7 @@ public class HomeResource {
         Build.count(),
         AuditEvent.count(),
         Article.count(),
-        Builder.count() + LOCAL_BUILDERS,
-        branding == null ? new Branding().name : branding.name);
+        Builder.count() + LOCAL_BUILDERS);
   }
 
   /** The statistics bar over the caller's projects. */

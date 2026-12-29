@@ -25,7 +25,6 @@ const summary = {
   auditEvents: 57,
   articles: 5,
   builders: 2,
-  instanceName: "cisys",
 };
 
 const chapters = [{ slug: "intro" }, { slug: "builds" }];
@@ -69,8 +68,23 @@ describe("AdminHomePage", () => {
       ).toBeTruthy();
     expect(screen.getByText("1 running · 4 queued")).toBeTruthy();
     expect(screen.getByText("120 builds")).toBeTruthy();
-    expect(screen.getByText("57")).toBeTruthy();
+    expect(screen.getByText("3 projects")).toBeTruthy();
+    expect(screen.getByText("2 images")).toBeTruthy();
+    expect(screen.getByText("57 events")).toBeTruthy();
+    expect(screen.getByText("2 builders")).toBeTruthy();
+    expect(screen.getByText("5 articles")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Settings/ }).textContent).toBe(
+      "Settings",
+    );
     expect(screen.getByText("2 chapters")).toBeTruthy();
+  });
+
+  it("uses the singular for one and keeps a zero", async () => {
+    renderPage(
+      vi.fn().mockResolvedValue({ ...summary, builders: 1, articles: 0 }),
+    );
+    expect(await screen.findByText("1 builder")).toBeTruthy();
+    expect(screen.getByText("0 articles")).toBeTruthy();
   });
 
   it("leaves out the user count when the directory is down", async () => {

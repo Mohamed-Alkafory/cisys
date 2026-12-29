@@ -27,8 +27,8 @@ import { formatNumber } from "./i18n";
 const ICON = "h-6 w-6 shrink-0 transition-colors";
 
 /**
- * The admins' home page: one tile per administration area, each with a figure from
- * /api/home/admin. A figure that could not be loaded is left out; the tile still links.
+ * The admins' home page: one tile per administration area, each but Settings with a figure
+ * from /api/home/admin. A figure that could not be loaded is left out; the tile still links.
  */
 export default function AdminHomePage({
   api,
@@ -52,6 +52,10 @@ export default function AdminHomePage({
   }, [api]);
 
   const number = (value) => (value == null ? "" : formatNumber(value));
+  const counted = (key, value) =>
+    value == null
+      ? ""
+      : t(`adminHome.${key}`, { count: value, value: number(value) });
   const s = summary ?? {};
   const tiles = [
     {
@@ -59,7 +63,7 @@ export default function AdminHomePage({
       icon: <FolderGit2 className={`${ICON} text-[var(--header-bg)]`} />,
       href: pagePath("projects"),
       open: () => onGo("projects"),
-      value: number(s.projects),
+      value: counted("projects", s.projects),
     },
     {
       key: "images",
@@ -68,7 +72,7 @@ export default function AdminHomePage({
       ),
       href: pagePath("images"),
       open: () => onGo("images"),
-      value: number(s.images),
+      value: counted("images", s.images),
     },
     {
       key: "users",
@@ -103,7 +107,7 @@ export default function AdminHomePage({
       ),
       href: pagePath("audit"),
       open: () => onGo("audit"),
-      value: number(s.auditEvents),
+      value: counted("events", s.auditEvents),
     },
     {
       key: "queue",
@@ -129,7 +133,7 @@ export default function AdminHomePage({
       ),
       href: pagePath("builders"),
       open: () => onGo("builders"),
-      value: number(s.builders),
+      value: counted("builders", s.builders),
     },
     {
       key: "reports",
@@ -154,7 +158,6 @@ export default function AdminHomePage({
       ),
       href: pagePath("settings"),
       open: () => onGo("settings"),
-      value: s.instanceName ?? "",
     },
     {
       key: "articles",
@@ -165,7 +168,7 @@ export default function AdminHomePage({
       ),
       href: articlesPath(),
       open: () => onOpenArticles(),
-      value: number(s.articles),
+      value: counted("articles", s.articles),
     },
     {
       key: "manual",

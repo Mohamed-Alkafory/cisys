@@ -288,7 +288,6 @@ class HomeResourceTest {
     assertEquals(3, body.getInt("builds"));
     assertEquals(1, body.getInt("running"));
     assertEquals(1, body.getInt("queued"));
-    assertFalse(body.getString("instanceName").isBlank());
     TestUserDirectory.reset();
   }
 

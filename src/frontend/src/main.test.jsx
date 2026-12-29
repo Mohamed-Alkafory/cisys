@@ -140,7 +140,6 @@ function fetchResponse(input) {
       auditEvents: 1,
       articles: 0,
       builders: 1,
-      instanceName: "cisys",
     });
   if (url.pathname === "/api/build-info")
     return json({ version: "1.2.3", commit: "abc1234", dirty: false });
