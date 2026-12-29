@@ -8,6 +8,7 @@
 
 package ai.mnemosyne.cisys;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -42,7 +43,10 @@ class AgentCancellationTest {
 
   @Test
   void aProcessThatIgnoresSigtermIsKilledAfterTheGrace() throws Exception {
-    Process process = new ProcessBuilder("sh", "-c", "trap '' TERM; sleep 300").start();
+    Process process =
+        new ProcessBuilder("sh", "-c", "trap '' TERM; echo ready; exec sleep 300").start();
+    // A SIGTERM that arrives before the shell has set its trap would end the process at once.
+    assertEquals("ready", process.inputReader().readLine());
     AgentCancellation cancellation = new AgentCancellation(1);
     cancellation.start(process);
     long started = System.nanoTime();
