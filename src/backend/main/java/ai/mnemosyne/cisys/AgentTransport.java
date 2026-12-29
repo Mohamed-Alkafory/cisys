@@ -87,6 +87,21 @@ interface AgentTransport {
   long uploadLog(long buildId, String session, long offset, String sha256, byte[] data)
       throws Exception;
 
+  /**
+   * Uploads one log chunk. Implementations that support cancellation override this to abort
+   * promptly once {@code cancelled} reports true; the default delegates to the plain upload.
+   */
+  default long uploadLog(
+      long buildId,
+      String session,
+      long offset,
+      String sha256,
+      byte[] data,
+      BooleanSupplier cancelled)
+      throws Exception {
+    return uploadLog(buildId, session, offset, sha256, data);
+  }
+
   /** What the server stored from an artifact upload, and the notes it logged. */
   record Artifacts(int files, long bytes, boolean truncated, java.util.List<String> notes) {}
 

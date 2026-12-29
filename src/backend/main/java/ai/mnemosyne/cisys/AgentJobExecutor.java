@@ -73,7 +73,9 @@ final class AgentJobExecutor {
   Result execute(AgentTransport.Job job, AgentCancellation cancellation) {
     AgentLogUploader uploader =
         new AgentLogUploader(
-            (offset, sha, data) -> transport.uploadLog(job.buildId(), session, offset, sha, data),
+            (offset, sha, data) ->
+                transport.uploadLog(
+                    job.buildId(), session, offset, sha, data, cancellation::isCancelled),
             chunkBytes,
             job.logOffset(),
             cancellation);
