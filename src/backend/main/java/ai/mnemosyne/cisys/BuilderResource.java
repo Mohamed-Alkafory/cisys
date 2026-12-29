@@ -16,6 +16,7 @@ import jakarta.transaction.Transactional;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.HEAD;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -515,10 +516,27 @@ public class BuilderResource {
   @GET
   @Path("/builds/{id}/source")
   public Response source(@PathParam("id") Long id) {
+    return source(id, true);
+  }
+
+  /** Returns the source archive manifest headers without streaming a body. */
+  @HEAD
+  @Path("/builds/{id}/source")
+  public Response sourceMetadata(@PathParam("id") Long id) {
+    return source(id, false);
+  }
+
+  private Response source(Long id, boolean streamBody) {
     String session = session(null);
+    SourceArchiveService.ArchiveLease lease = null;
     SourceArchiveService.Archive archive;
     try {
-      archive = sourceArchives.getOrBuild(builderContext.id(), id, session);
+      if (streamBody) {
+        lease = sourceArchives.open(builderContext.id(), id, session);
+        archive = lease.archive();
+      } else {
+        archive = sourceArchives.getOrBuild(builderContext.id(), id, session);
+      }
     } catch (SourceArchiveService.NotFound e) {
       return notFound();
     } catch (SourceArchiveService.SessionMismatch e) {
@@ -540,24 +558,38 @@ public class BuilderResource {
           .entity(Map.of("error", "The source archive could not be prepared"))
           .build();
     }
-    StreamingOutput body =
-        output -> {
-          try (InputStream in = Files.newInputStream(archive.path())) {
-            in.transferTo(output);
-          }
-        };
-    Response.ResponseBuilder response =
-        Response.ok(body)
-            .type("application/x-tar")
-            .header("X-Cisys-Source-Sha256", archive.sha256())
-            .header("X-Cisys-Source-Size", archive.size())
-            .header("X-Cisys-Source-Entries", archive.entries())
-            .header("X-Cisys-Source-Expires", archive.expiresAt().toString())
-            .header(HttpHeaders.CONTENT_LENGTH, archive.size());
+    if (!streamBody) {
+      return sourceHeaders(Response.ok(), archive).build();
+    }
+    SourceArchiveService.ArchiveLease activeLease = lease;
+    try {
+      StreamingOutput body =
+          output -> {
+            try (activeLease;
+                InputStream in = Files.newInputStream(archive.path())) {
+              in.transferTo(output);
+            }
+          };
+      return sourceHeaders(Response.ok(body), archive).build();
+    } catch (RuntimeException | Error e) {
+      activeLease.close();
+      throw e;
+    }
+  }
+
+  private static Response.ResponseBuilder sourceHeaders(
+      Response.ResponseBuilder response, SourceArchiveService.Archive archive) {
+    response
+        .type("application/x-tar")
+        .header("X-Cisys-Source-Sha256", archive.sha256())
+        .header("X-Cisys-Source-Size", archive.size())
+        .header("X-Cisys-Source-Entries", archive.entries())
+        .header("X-Cisys-Source-Expires", archive.expiresAt().toString())
+        .header(HttpHeaders.CONTENT_LENGTH, archive.size());
     if (archive.revision() != null) {
       response.header("X-Cisys-Revision", archive.revision());
     }
-    return response.build();
+    return response;
   }
 
   private String session(String body) {

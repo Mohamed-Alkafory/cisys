@@ -31,6 +31,7 @@ import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -38,8 +39,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
@@ -85,6 +89,12 @@ class SourceArchiveService {
   private Path root;
   private Semaphore slots;
   private final Map<Long, Archive> archives = new ConcurrentHashMap<>();
+  private final Map<Long, CompletableFuture<Archive>> inProgress = new ConcurrentHashMap<>();
+
+  /** Guards active leases, retirement decisions and archive state transitions. */
+  private final Object lifecycleLock = new Object();
+
+  private final Map<Path, ArchiveState> archiveStates = new HashMap<>();
 
   /** Test seam: blocks after a creation slot is taken, to exercise the concurrency cap. */
   volatile Runnable archiveStartedHook;
@@ -101,6 +111,37 @@ class SourceArchiveService {
     boolean expired(Instant now) {
       return !now.isBefore(expiresAt);
     }
+  }
+
+  /**
+   * A protected stream of one archive. Cleanup retires the directory instead of deleting it while
+   * any lease is open, and the last lease release performs the deferred delete.
+   */
+  final class ArchiveLease implements AutoCloseable {
+    private final Archive archive;
+    private final Path directory;
+    private final AtomicBoolean closed = new AtomicBoolean();
+
+    private ArchiveLease(Archive archive, Path directory) {
+      this.archive = archive;
+      this.directory = directory;
+    }
+
+    Archive archive() {
+      return archive;
+    }
+
+    @Override
+    public void close() {
+      if (closed.compareAndSet(false, true)) {
+        releaseLease(directory);
+      }
+    }
+  }
+
+  private static final class ArchiveState {
+    int activeLeases;
+    boolean retired;
   }
 
   /** The build is not this builder's running remote build. */
@@ -175,6 +216,58 @@ class SourceArchiveService {
    * and {@link Failed} (after failing the build) when the archive cannot be produced.
    */
   Archive getOrBuild(Long builderId, Long buildId, String session) {
+    Plan plan = plan(builderId, buildId, session);
+    Archive cached = archives.get(buildId);
+    Instant now = Instant.now();
+    if (cached != null && !cached.expired(now)) {
+      return cached;
+    }
+    CompletableFuture<Archive> mine = new CompletableFuture<>();
+    CompletableFuture<Archive> leader = inProgress.putIfAbsent(buildId, mine);
+    if (leader != null) {
+      return await(leader);
+    }
+    try {
+      // A previous leader may have completed between our cache check and putIfAbsent.
+      Archive current = archives.get(buildId);
+      Instant currentNow = Instant.now();
+      if (current != null && !current.expired(currentNow)) {
+        mine.complete(current);
+        return current;
+      }
+      if (current != null) {
+        expireArchive(buildId, current);
+        Expired expired = new Expired();
+        mine.completeExceptionally(expired);
+        throw expired;
+      }
+      ensureRunningRemote(buildId);
+      Archive archive = buildExclusive(plan, buildId);
+      mine.complete(archive);
+      return archive;
+    } catch (RuntimeException | Error e) {
+      mine.completeExceptionally(e);
+      throw e;
+    } finally {
+      inProgress.remove(buildId, mine);
+    }
+  }
+
+  /**
+   * Acquires the archive and a stream lease together, retrying if cleanup retires the archive
+   * between lookup and lease acquisition. Callers must close the lease when streaming ends.
+   */
+  ArchiveLease open(Long builderId, Long buildId, String session) {
+    while (true) {
+      Archive archive = getOrBuild(builderId, buildId, session);
+      ArchiveLease lease = tryAcquireLease(buildId, archive);
+      if (lease != null) {
+        return lease;
+      }
+    }
+  }
+
+  private Plan plan(Long builderId, Long buildId, String session) {
     Plan plan =
         QuarkusTransaction.requiringNew()
             .call(() -> {
@@ -210,17 +303,43 @@ class SourceArchiveService {
     if (plan == null) {
       throw new NotFound();
     }
-    Archive cached = archives.get(buildId);
-    Instant now = Instant.now();
-    if (cached != null && !cached.expired(now)) {
-      return cached;
+    return plan;
+  }
+
+  private static void ensureRunningRemote(Long buildId) {
+    boolean running =
+        QuarkusTransaction.requiringNew()
+            .call(() -> {
+              Build build = Build.findById(buildId);
+              return build != null
+                  && build.status == Build.Status.RUNNING
+                  && build.location == Build.Location.REMOTE;
+            });
+    if (!running) {
+      throw new NotFound();
     }
-    if (cached != null) {
-      // The agent waited too long. Drop the file, fail the build and tell it the archive is gone.
-      delete(buildId);
-      failBuild(buildId, "Source archive expired");
-      throw new Expired();
+  }
+
+  private static Archive await(CompletableFuture<Archive> future) {
+    try {
+      return future.get();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new Failed("The source archive request was interrupted");
+    } catch (ExecutionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof RuntimeException runtime) {
+        throw runtime;
+      }
+      if (cause instanceof Error error) {
+        throw error;
+      }
+      throw new Failed(
+          cause == null ? "The source archive could not be prepared" : cause.getMessage());
     }
+  }
+
+  private Archive buildExclusive(Plan plan, Long buildId) {
     if (!slots.tryAcquire()) {
       throw new Busy(2);
     }
@@ -233,9 +352,13 @@ class SourceArchiveService {
       }
       Archive archive = buildArchive(plan, work, buildId);
       persistRevision(buildId, archive.revision());
-      Archive previous = archives.put(buildId, archive);
+      Archive previous;
+      synchronized (lifecycleLock) {
+        archiveStates.computeIfAbsent(directoryOf(archive), ignored -> new ArchiveState());
+        previous = archives.put(buildId, archive);
+      }
       if (previous != null) {
-        deleteTree(previous.path().getParent());
+        retireDirectory(directoryOf(previous));
       }
       sweepExpired(buildId);
       return archive;
@@ -260,6 +383,89 @@ class SourceArchiveService {
     }
   }
 
+  private void expireArchive(Long buildId, Archive expired) {
+    boolean removed;
+    synchronized (lifecycleLock) {
+      removed = archives.remove(buildId, expired);
+    }
+    if (removed) {
+      // The agent waited too long. Retire the file, fail the build and tell it the archive is gone.
+      retireDirectory(directoryOf(expired));
+      failBuild(buildId, "Source archive expired");
+    }
+  }
+
+  private ArchiveLease tryAcquireLease(Long buildId, Archive archive) {
+    Path directory = directoryOf(archive);
+    synchronized (lifecycleLock) {
+      if (archives.get(buildId) != archive) {
+        return null;
+      }
+      ArchiveState state = archiveStates.get(directory);
+      if (state == null || state.retired) {
+        // Cleanup already retired this directory; drop the stale cache entry so the retry rebuilds
+        // or reports the build as unavailable instead of spinning on the retired archive.
+        archives.remove(buildId, archive);
+        return null;
+      }
+      state.activeLeases++;
+      return new ArchiveLease(archive, directory);
+    }
+  }
+
+  private void releaseLease(Path directory) {
+    Path key = normalize(directory);
+    boolean deleteNow = false;
+    synchronized (lifecycleLock) {
+      ArchiveState state = archiveStates.get(key);
+      if (state == null) {
+        return;
+      }
+      if (state.activeLeases > 0) {
+        state.activeLeases--;
+      }
+      if (state.activeLeases == 0 && state.retired) {
+        archiveStates.remove(key);
+        deleteNow = true;
+      }
+    }
+    if (deleteNow) {
+      deleteTree(key);
+    }
+  }
+
+  /** Retires a directory immediately, or defers deletion until its last active lease closes. */
+  private void retireDirectory(Path directory) {
+    if (directory == null) {
+      return;
+    }
+    Path key = normalize(directory);
+    boolean deleteNow = false;
+    synchronized (lifecycleLock) {
+      archives.entrySet().removeIf(entry -> directoryOf(entry.getValue()).equals(key));
+      ArchiveState state = archiveStates.get(key);
+      if (state != null && state.activeLeases > 0) {
+        state.retired = true;
+        return;
+      }
+      if (state != null) {
+        archiveStates.remove(key);
+      }
+      deleteNow = true;
+    }
+    if (deleteNow) {
+      deleteTree(key);
+    }
+  }
+
+  private static Path directoryOf(Archive archive) {
+    return normalize(archive.path().getParent());
+  }
+
+  private static Path normalize(Path path) {
+    return path.toAbsolutePath().normalize();
+  }
+
   /**
    * Drops the archive when the build reaches a terminal state. The directory name encodes the build
    * id, so this also removes dirs left behind by an earlier process or another instance, even when
@@ -269,7 +475,9 @@ class SourceArchiveService {
     if (buildId == null) {
       return;
     }
-    archives.remove(buildId);
+    synchronized (lifecycleLock) {
+      archives.remove(buildId);
+    }
     deleteDirsFor(buildId);
   }
 
@@ -319,7 +527,7 @@ class SourceArchiveService {
     try (var entries = Files.list(root)) {
       for (Path entry : entries.toList()) {
         if (Long.valueOf(buildId).equals(buildIdOf(entry.getFileName().toString()))) {
-          deleteTree(entry);
+          retireDirectory(entry);
         }
       }
     } catch (IOException e) {
@@ -417,7 +625,7 @@ class SourceArchiveService {
       if (active.contains(id)) {
         continue;
       }
-      deleteTree(entry);
+      retireDirectory(entry);
       removed++;
     }
     if (removed > 0) {
@@ -456,12 +664,18 @@ class SourceArchiveService {
   /** Removes archives whose TTL passed, except the build the current request is about. */
   private void sweepExpired(Long keep) {
     Instant now = Instant.now();
-    for (Map.Entry<Long, Archive> entry : archives.entrySet()) {
-      if (!entry.getKey().equals(keep) && entry.getValue().expired(now)) {
-        if (archives.remove(entry.getKey(), entry.getValue())) {
-          deleteTree(entry.getValue().path().getParent());
+    List<Archive> expired = new ArrayList<>();
+    synchronized (lifecycleLock) {
+      for (Map.Entry<Long, Archive> entry : archives.entrySet()) {
+        if (!entry.getKey().equals(keep)
+            && entry.getValue().expired(now)
+            && archives.remove(entry.getKey(), entry.getValue())) {
+          expired.add(entry.getValue());
         }
       }
+    }
+    for (Archive archive : expired) {
+      retireDirectory(directoryOf(archive));
     }
   }
 
