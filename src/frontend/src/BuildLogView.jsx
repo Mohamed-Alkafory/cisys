@@ -87,11 +87,8 @@ export function BuildLogPanel({
         }
         const size = Number(response.headers.get("X-Log-Size") || 0);
         const reader = response.body.getReader();
-        const decoder = showTail
-          ? new TextDecoder("utf-8")
-          : decoderRef.current;
-        let received = 0,
-          out = "";
+        const chunks = [];
+        let received = 0;
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -100,9 +97,17 @@ export function BuildLogPanel({
             return;
           }
           received += value.length;
-          out += decoder.decode(value, { stream: true });
+          chunks.push(value);
         }
         if (!current()) return;
+        // Keep the decoder aligned with the offset if an in-flight response fails or is superseded.
+        const decoder = showTail
+          ? new TextDecoder("utf-8")
+          : decoderRef.current;
+        let out = "";
+        for (const chunk of chunks) {
+          out += decoder.decode(chunk, { stream: true });
+        }
         if (showTail) {
           offsetRef.current = Math.max(startOffset, size);
           setText(out);

@@ -1,5 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { BuildLogPanel } from "./BuildLogView";
 import { copyLog, logFileName } from "./build-log";
@@ -78,6 +84,45 @@ describe("BuildLogPanel", () => {
     await waitFor(() =>
       expect(container.querySelector("pre").textContent).toBe("abc"),
     );
+  });
+
+  it("keeps UTF-8 decoding aligned when a failed refresh is retried", async () => {
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce({ done: false, value: Uint8Array.of(0xe2) })
+      .mockRejectedValueOnce(new Error("Connection lost"));
+    const api = vi
+      .fn()
+      .mockResolvedValueOnce(response("a", 4))
+      .mockResolvedValueOnce({
+        headers: new Headers({ "X-Log-Size": "4" }),
+        body: { getReader: () => ({ read }) },
+      })
+      .mockResolvedValueOnce(response("€", 4));
+    const logPath = "/api/projects/1/builds/7/log";
+    const { container } = render(
+      <BuildLogPanel
+        api={api}
+        logPath={logPath}
+        build={{ id: 7, number: 3, status: "RUNNING" }}
+        showMeta={false}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(container.querySelector("pre").textContent).toBe("a"),
+    );
+    const panel = within(container);
+    const refresh = panel.getByRole("button", { name: "Refresh" });
+    fireEvent.click(refresh);
+    expect(await panel.findByText("Connection lost")).toBeTruthy();
+    expect(container.querySelector("pre").textContent).toBe("a");
+    fireEvent.click(refresh);
+
+    await waitFor(() =>
+      expect(container.querySelector("pre").textContent).toBe("a€"),
+    );
+    expect(api.mock.calls[2][0]).toBe(api.mock.calls[1][0]);
   });
 
   it("retries a rate-limited log page from the same offset", async () => {
