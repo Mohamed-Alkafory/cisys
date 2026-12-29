@@ -295,6 +295,29 @@ class HomeResourceTest {
   @Test
   @TestSecurity(user = "admin", roles = "admin")
   @JwtSecurity(claims = @Claim(key = "sub", value = "admin-id"))
+  void adminSummaryCountsTheLocalBuilder() {
+    long remote = QuarkusTransaction.requiringNew().call(() -> Builder.count());
+    assertEquals(remote + 1, get("/admin").getLong("builders"));
+
+    Long id =
+        QuarkusTransaction.requiringNew()
+            .call(() -> {
+              Builder b = new Builder();
+              b.name = "home-summary-builder";
+              b.createdAt = BASE;
+              b.persist();
+              return b.id;
+            });
+    try {
+      assertEquals(remote + 2, get("/admin").getLong("builders"));
+    } finally {
+      QuarkusTransaction.requiringNew().run(() -> Builder.deleteById(id));
+    }
+  }
+
+  @Test
+  @TestSecurity(user = "admin", roles = "admin")
+  @JwtSecurity(claims = @Claim(key = "sub", value = "admin-id"))
   void adminSummaryLoadsWithoutTheUserDirectory() {
     TestUserDirectory.unavailable = true;
     try {

@@ -31,12 +31,16 @@ import java.util.List;
 @Authenticated
 @Produces(MediaType.APPLICATION_JSON)
 public class HomeResource {
+  /** This server builds too: the Builders page lists it as Local, but it has no row. */
+  private static final long LOCAL_BUILDERS = 1;
+
   @Inject ProjectAccess access;
   @Inject UserDirectory directory;
 
   /**
    * The figures on the admins' home page, one per area. {@code users} is null when the user
-   * directory cannot be reached, so the page still loads when Keycloak is down.
+   * directory cannot be reached, so the page still loads when Keycloak is down. {@code builders}
+   * includes the local builder.
    */
   public record AdminSummary(
       long projects,
@@ -75,7 +79,7 @@ public class HomeResource {
         Build.count(),
         AuditEvent.count(),
         Article.count(),
-        Builder.count(),
+        Builder.count() + LOCAL_BUILDERS,
         branding == null ? new Branding().name : branding.name);
   }
 
