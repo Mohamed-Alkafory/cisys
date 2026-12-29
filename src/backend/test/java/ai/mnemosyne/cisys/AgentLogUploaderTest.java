@@ -9,12 +9,20 @@
 package ai.mnemosyne.cisys;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class AgentLogUploaderTest {
@@ -122,6 +130,114 @@ class AgentLogUploaderTest {
     uploader.flush();
     assertEquals(12L, sink.chunks.get(0).offset());
     assertEquals(16, uploader.uploadedBytes());
+  }
+
+  @Test
+  void retryAttemptsAreBounded() {
+    AtomicInteger attempts = new AtomicInteger();
+    AgentLogUploader.Sink sink =
+        (offset, sha, data) -> {
+          attempts.incrementAndGet();
+          throw new AgentTransport.Retry(0);
+        };
+    AgentLogUploader uploader = new AgentLogUploader(sink, 4, 0, null, 3);
+    byte[] data = "abcd".getBytes(StandardCharsets.UTF_8);
+    uploader.append(data, 0, data.length);
+    uploader.flush();
+    assertEquals(3, attempts.get(), "the uploader must stop after the attempt bound");
+    assertInstanceOf(AgentTransport.Retry.class, uploader.failure());
+    assertEquals(0, uploader.uploadedBytes());
+  }
+
+  @Test
+  void cancellationStillUploadsTheFinalFlush() {
+    AgentCancellation cancellation = new AgentCancellation(1);
+    cancellation.requestCancel();
+    FakeSink sink = new FakeSink();
+    AgentLogUploader uploader = new AgentLogUploader(sink, 64, 0, cancellation);
+    byte[] data = "Build cancelled\n".getBytes(StandardCharsets.UTF_8);
+    uploader.append(data, 0, data.length);
+    uploader.flush();
+    assertNull(uploader.failure());
+    assertEquals(1, sink.chunks.size());
+    assertEquals(data.length, uploader.uploadedBytes());
+    assertEquals(
+        "Build cancelled\n", new String(sink.chunks.get(0).data(), StandardCharsets.UTF_8));
+  }
+
+  @Test
+  void cancellationStopsDuringARetryWait() {
+    AgentCancellation cancellation = new AgentCancellation(1);
+    AtomicInteger attempts = new AtomicInteger();
+    AgentLogUploader.Sink sink =
+        (offset, sha, data) -> {
+          attempts.incrementAndGet();
+          throw new AgentTransport.Retry(30);
+        };
+    Thread canceller =
+        new Thread(() -> {
+          try {
+            Thread.sleep(150);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          cancellation.requestCancel();
+        });
+    canceller.setDaemon(true);
+    canceller.start();
+    AgentLogUploader uploader = new AgentLogUploader(sink, 4, 0, cancellation);
+    byte[] data = "abcd".getBytes(StandardCharsets.UTF_8);
+    org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+        Duration.ofSeconds(3),
+        () -> {
+          uploader.append(data, 0, data.length);
+          uploader.flush();
+        });
+    assertEquals(1, attempts.get(), "cancellation must stop the retry loop");
+    IOException failure = assertInstanceOf(IOException.class, uploader.failure());
+    assertTrue(failure.getMessage().contains("cancelled"), failure.getMessage());
+  }
+
+  @Test
+  void cancellationDuringTheFinalAttemptIsReportedAsCancelled() {
+    AgentCancellation cancellation = new AgentCancellation(1);
+    AgentLogUploader.Sink sink =
+        (offset, sha, data) -> {
+          cancellation.requestCancel();
+          throw new AgentTransport.Retry(0);
+        };
+    AgentLogUploader uploader = new AgentLogUploader(sink, 4, 0, cancellation, 1);
+    byte[] data = "abcd".getBytes(StandardCharsets.UTF_8);
+    uploader.append(data, 0, data.length);
+    uploader.flush();
+    IOException failure = assertInstanceOf(IOException.class, uploader.failure());
+    assertTrue(failure.getMessage().contains("cancelled"), failure.getMessage());
+  }
+
+  @Test
+  void interruptionStopsDuringARetryWaitAndIsPreserved() throws Exception {
+    CountDownLatch entered = new CountDownLatch(1);
+    AgentLogUploader.Sink sink =
+        (offset, sha, data) -> {
+          entered.countDown();
+          throw new AgentTransport.Retry(30);
+        };
+    AgentLogUploader uploader = new AgentLogUploader(sink, 4, 0);
+    AtomicBoolean interrupted = new AtomicBoolean();
+    Thread worker =
+        new Thread(() -> {
+          byte[] data = "abcd".getBytes(StandardCharsets.UTF_8);
+          uploader.append(data, 0, data.length);
+          uploader.flush();
+          interrupted.set(Thread.currentThread().isInterrupted());
+        });
+    worker.start();
+    assertTrue(entered.await(2, TimeUnit.SECONDS));
+    worker.interrupt();
+    worker.join(2000);
+    assertFalse(worker.isAlive(), "an interrupted retry wait must return promptly");
+    assertInstanceOf(InterruptedException.class, uploader.failure());
+    assertTrue(interrupted.get(), "the interrupt flag must be restored");
   }
 
   @Test

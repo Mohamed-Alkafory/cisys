@@ -10,6 +10,8 @@ package ai.mnemosyne.cisys;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -28,7 +30,9 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -236,6 +240,78 @@ class HttpAgentTransportTest {
                     () -> transport.uploadArtifacts(1, "session", archive, List.of(), cancelled));
             assertTrue(failure.getMessage().contains("cancelled"), failure.getMessage());
           });
+    } finally {
+      release.countDown();
+      server.stop(0);
+    }
+  }
+
+  @Test
+  void cancellationInterruptsAHangingLogUpload() throws Exception {
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    HttpServer server =
+        server(
+            "/api/builder/builds/1/log",
+            exchange -> {
+              entered.countDown();
+              release.await(10, TimeUnit.SECONDS);
+              exchange.close();
+            });
+    try {
+      HttpAgentTransport transport = transport(server);
+      byte[] data = new byte[] {1};
+      long cancelAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(150);
+      BooleanSupplier cancelled = () -> entered.getCount() == 0 && System.nanoTime() >= cancelAt;
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(4),
+          () -> {
+            IOException failure =
+                assertThrows(
+                    IOException.class,
+                    () -> transport.uploadLog(1, "session", 0, sha(data), data, cancelled));
+            assertTrue(failure.getMessage().contains("cancelled"), failure.getMessage());
+          });
+    } finally {
+      release.countDown();
+      server.stop(0);
+    }
+  }
+
+  @Test
+  void interruptionCancelsAHangingLogUploadAndIsPreserved() throws Exception {
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    HttpServer server =
+        server(
+            "/api/builder/builds/1/log",
+            exchange -> {
+              entered.countDown();
+              release.await(10, TimeUnit.SECONDS);
+              exchange.close();
+            });
+    try {
+      HttpAgentTransport transport = transport(server);
+      byte[] data = new byte[] {1};
+      AtomicReference<Throwable> failure = new AtomicReference<>();
+      AtomicBoolean interrupted = new AtomicBoolean();
+      Thread worker =
+          new Thread(() -> {
+            try {
+              transport.uploadLog(1, "session", 0, sha(data), data);
+            } catch (Throwable t) {
+              failure.set(t);
+            } finally {
+              interrupted.set(Thread.currentThread().isInterrupted());
+            }
+          });
+      worker.start();
+      assertTrue(entered.await(2, TimeUnit.SECONDS));
+      worker.interrupt();
+      worker.join(2000);
+      assertFalse(worker.isAlive(), "an interrupted log upload must return promptly");
+      assertInstanceOf(InterruptedException.class, failure.get());
+      assertTrue(interrupted.get(), "the interrupt flag must be restored");
     } finally {
       release.countDown();
       server.stop(0);

@@ -363,6 +363,18 @@ final class HttpAgentTransport implements AgentTransport {
   @Override
   public long uploadLog(long buildId, String session, long offset, String sha256, byte[] data)
       throws Exception {
+    return uploadLog(buildId, session, offset, sha256, data, () -> false);
+  }
+
+  @Override
+  public long uploadLog(
+      long buildId,
+      String session,
+      long offset,
+      String sha256,
+      byte[] data,
+      BooleanSupplier cancelled)
+      throws Exception {
     HttpRequest request =
         request("/api/builder/builds/" + buildId + "/log")
             .header("X-Cisys-Session", session)
@@ -371,7 +383,7 @@ final class HttpAgentTransport implements AgentTransport {
             .header("Content-Type", "application/octet-stream")
             .POST(HttpRequest.BodyPublishers.ofByteArray(data))
             .build();
-    HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+    HttpResponse<String> response = send(request, HttpResponse.BodyHandlers.ofString(), cancelled);
     int code = response.statusCode();
     if (code == 200) {
       Map<String, Object> root = json(response.body());
