@@ -10,6 +10,7 @@ package ai.mnemosyne.cisys;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,9 +38,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.eclipse.jgit.api.Git;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -446,6 +449,216 @@ class SourceArchiveServiceTest {
     Build stored = QuarkusTransaction.requiringNew().call(() -> Build.findById(id));
     assertEquals(Build.Status.FAILED, stored.status);
     assertEquals("Source archive expired", stored.failureReason);
+  }
+
+  @Test
+  void concurrentRequestsForTheSameBuildShareOneArchive() throws Exception {
+    String revision = commitRepo(Map.of("README.md", "hello\n"), Map.of());
+    Long id = remoteBuild(revision, true);
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    AtomicInteger builds = new AtomicInteger();
+    archives.archiveStartedHook =
+        () -> {
+          builds.incrementAndGet();
+          entered.countDown();
+          try {
+            release.await(15, TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    try (var pool = Executors.newFixedThreadPool(2)) {
+      Future<SourceArchiveService.Archive> first =
+          pool.submit(() -> archives.getOrBuild(builder, id, "session-a"));
+      assertTrue(entered.await(10, TimeUnit.SECONDS));
+      Future<SourceArchiveService.Archive> second =
+          pool.submit(() -> archives.getOrBuild(builder, id, "session-a"));
+      Thread.sleep(200);
+      assertFalse(
+          second.isDone(),
+          "a concurrent caller must wait for the leader instead of taking another slot");
+      release.countDown();
+      SourceArchiveService.Archive a = first.get(30, TimeUnit.SECONDS);
+      SourceArchiveService.Archive b = second.get(30, TimeUnit.SECONDS);
+      assertEquals(a.path(), b.path(), "both callers must receive the same archive");
+      assertEquals(1, builds.get(), "the archive must only be built once");
+    } finally {
+      archives.archiveStartedHook = null;
+      release.countDown();
+    }
+  }
+
+  @Test
+  void archiveFailurePropagatesToWaitingCallers() throws Exception {
+    String revision = commitRepo(Map.of("README.md", "hello\n"), Map.of());
+    Long id = remoteBuild(revision, true);
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    AtomicInteger builds = new AtomicInteger();
+    archives.archiveStartedHook =
+        () -> {
+          builds.incrementAndGet();
+          entered.countDown();
+          try {
+            release.await(15, TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    archives.writeFailure =
+        new java.nio.file.FileSystemException("write", "source.tar", "No space left on device");
+    try (var pool = Executors.newFixedThreadPool(2)) {
+      Future<SourceArchiveService.Archive> first =
+          pool.submit(() -> archives.getOrBuild(builder, id, "session-a"));
+      assertTrue(entered.await(10, TimeUnit.SECONDS));
+      Future<SourceArchiveService.Archive> second =
+          pool.submit(() -> archives.getOrBuild(builder, id, "session-a"));
+      Thread.sleep(200);
+      assertFalse(second.isDone(), "the waiter must still be waiting on the leader");
+      release.countDown();
+      ExecutionException firstFailure =
+          assertThrows(ExecutionException.class, () -> first.get(30, TimeUnit.SECONDS));
+      ExecutionException secondFailure =
+          assertThrows(ExecutionException.class, () -> second.get(30, TimeUnit.SECONDS));
+      assertInstanceOf(SourceArchiveService.Failed.class, firstFailure.getCause());
+      assertInstanceOf(SourceArchiveService.Failed.class, secondFailure.getCause());
+      assertEquals(1, builds.get(), "the failed archive must only be attempted once");
+    } finally {
+      archives.archiveStartedHook = null;
+      archives.writeFailure = null;
+      release.countDown();
+    }
+    assertEquals(Build.Status.FAILED, read(id).status);
+    QuarkusTransaction.requiringNew()
+        .run(() ->
+            Build.update(
+                "status = ?1, failureReason = null where id = ?2", Build.Status.RUNNING, id));
+    SourceArchiveService.Archive retried = archives.getOrBuild(builder, id, "session-a");
+    assertTrue(
+        Files.isRegularFile(retried.path()), "coordination state must be cleaned up after failure");
+  }
+
+  @Test
+  void anActiveLeaseDefersDeletionUntilTheLastLeaseCloses() throws Exception {
+    String revision = commitRepo(Map.of("README.md", "hello\n"), Map.of());
+    Long id = remoteBuild(revision, true);
+    SourceArchiveService.Archive archive = archives.getOrBuild(builder, id, "session-a");
+    SourceArchiveService.ArchiveLease first = archives.open(builder, id, "session-a");
+    SourceArchiveService.ArchiveLease second = archives.open(builder, id, "session-a");
+    assertEquals(archive.path(), first.archive().path());
+
+    archives.delete(id);
+    assertTrue(Files.exists(archive.path()), "an archive with an active lease must not be deleted");
+    first.close();
+    first.close();
+    assertTrue(Files.exists(archive.path()), "one remaining lease must still protect the archive");
+    second.close();
+    assertFalse(Files.exists(archive.path()), "the last lease release must finish cleanup");
+  }
+
+  @Test
+  void anExpirySweepDefersDeletionWhileAStreamLeaseIsOpen() throws Exception {
+    String revision = commitRepo(Map.of("README.md", "hello\n"), Map.of());
+    Long id = remoteBuild(revision, true);
+    SourceArchiveService.Archive archive = archives.getOrBuild(builder, id, "session-a");
+    SourceArchiveService.ArchiveLease lease = archives.open(builder, id, "session-a");
+    Thread.sleep(2100);
+
+    Long second = remoteBuild(revision, true);
+    archives.getOrBuild(builder, second, "session-a");
+    assertTrue(
+        Files.exists(archive.path()), "an expiry sweep must not delete an actively streamed file");
+    lease.close();
+    assertFalse(
+        Files.exists(archive.path()), "the deferred delete must run after the lease closes");
+  }
+
+  @Test
+  void reconciliationDefersDeletionWhileAStreamLeaseIsOpen() throws Exception {
+    String revision = commitRepo(Map.of("README.md", "hello\n"), Map.of());
+    Long id = remoteBuild(revision, true);
+    SourceArchiveService.Archive archive = archives.getOrBuild(builder, id, "session-a");
+    SourceArchiveService.ArchiveLease lease = archives.open(builder, id, "session-a");
+    QuarkusTransaction.requiringNew()
+        .run(() -> Build.update("status = ?1 where id = ?2", Build.Status.PASSED, id));
+
+    archives.reconcile(null);
+    assertTrue(
+        Files.exists(archive.path()), "reconciliation must not delete an actively streamed file");
+    lease.close();
+    assertFalse(Files.exists(archive.path()), "reconciliation cleanup must run after the lease");
+    QuarkusTransaction.requiringNew()
+        .run(() -> Build.update("status = ?1 where id = ?2", Build.Status.RUNNING, id));
+    SourceArchiveService.Archive rebuilt = archives.getOrBuild(builder, id, "session-a");
+    assertTrue(
+        Files.isRegularFile(rebuilt.path()),
+        "reconciliation must drop the retired archive from the cache so it can be rebuilt");
+    assertFalse(rebuilt.path().equals(archive.path()));
+    archives.delete(id);
+  }
+
+  @Test
+  void aClientDisconnectReleasesTheArchiveLeaseAndAllowsCleanup() throws Exception {
+    String revision = commitLargeRepo(128L * 1024 * 1024);
+    Long id = remoteBuild(revision, true);
+    SourceArchiveService.Archive archive = archives.getOrBuild(builder, id, "session-a");
+
+    HttpResponse<InputStream> response = httpGet(id, CREDENTIAL);
+    assertEquals(200, response.statusCode());
+    try (InputStream in = response.body()) {
+      in.readNBytes(1);
+      archives.delete(id);
+      assertTrue(
+          Files.exists(archive.path()), "the active response must keep its archive protected");
+    }
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (Files.exists(archive.path()) && System.nanoTime() < deadline) {
+      Thread.sleep(50);
+    }
+    assertFalse(
+        Files.exists(archive.path()),
+        "a disconnect must release the lease so deferred cleanup can delete the archive");
+  }
+
+  @Test
+  void aHeadRequestDoesNotLeakAnArchiveLease() throws Exception {
+    String revision = commitRepo(Map.of("README.md", "hello\n"), Map.of());
+    Long id = remoteBuild(revision, true);
+    SourceArchiveService.Archive archive = archives.getOrBuild(builder, id, "session-a");
+    HttpRequest request =
+        HttpRequest.newBuilder(baseUrl.toURI().resolve("api/builder/builds/" + id + "/source"))
+            .header("Authorization", "Bearer " + CREDENTIAL)
+            .header("X-Cisys-Session", "session-a")
+            .method("HEAD", HttpRequest.BodyPublishers.noBody())
+            .build();
+    HttpResponse<Void> response =
+        HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding());
+    assertEquals(200, response.statusCode());
+    assertTrue(response.headers().firstValue("X-Cisys-Source-Sha256").isPresent());
+
+    archives.delete(id);
+    assertFalse(
+        Files.exists(archive.path()), "metadata-only requests must not hold an archive lease");
+  }
+
+  @Test
+  void aStreamingFailureReleasesTheArchiveLease() throws Exception {
+    String revision = commitRepo(Map.of("README.md", "hello\n"), Map.of());
+    Long id = remoteBuild(revision, true);
+    SourceArchiveService.Archive archive = archives.getOrBuild(builder, id, "session-a");
+    Files.delete(archive.path());
+    HttpResponse<InputStream> response = httpGet(id, CREDENTIAL);
+    try (InputStream in = response.body()) {
+      in.readAllBytes();
+    } catch (IOException ignored) {
+      // The response aborts once the server cannot open the archive file.
+    }
+
+    archives.delete(id);
+    assertFalse(
+        Files.exists(archive.path().getParent()),
+        "a streaming failure must release the lease so deferred cleanup can delete the archive");
   }
 
   @Test
