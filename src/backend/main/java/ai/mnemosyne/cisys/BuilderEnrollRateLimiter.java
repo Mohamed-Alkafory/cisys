@@ -14,16 +14,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
-/** A small per-address fixed-window counter for the unauthenticated enrol endpoint. */
+/** A small per-address fixed-window counter for the unauthenticated enroll endpoint. */
 @ApplicationScoped
-public class BuilderEnrolRateLimiter {
-  @ConfigProperty(name = "cisys.builders.enrol-rate-limit.requests", defaultValue = "10")
+public class BuilderEnrollRateLimiter {
+  @ConfigProperty(name = "cisys.builders.enroll-rate-limit.requests", defaultValue = "10")
   int requests;
 
-  @ConfigProperty(name = "cisys.builders.enrol-rate-limit.window-seconds", defaultValue = "60")
+  @ConfigProperty(name = "cisys.builders.enroll-rate-limit.window-seconds", defaultValue = "60")
   int windowSeconds;
 
-  @ConfigProperty(name = "cisys.builders.enrol-rate-limit.max-clients", defaultValue = "10000")
+  @ConfigProperty(name = "cisys.builders.enroll-rate-limit.max-clients", defaultValue = "10000")
   int maxClients;
 
   private record Window(long start, AtomicInteger count) {}

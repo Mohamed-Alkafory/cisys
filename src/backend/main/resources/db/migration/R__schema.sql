@@ -4,6 +4,22 @@
 
 CREATE EXTENSION IF NOT EXISTS lo;
 
+-- builderenrollment was first created with the spelling "enrolment". Rename it, with its constraints,
+-- index and identity sequence, before anything below would create an empty table next to it.
+DO $$
+BEGIN
+    IF to_regclass('builderenrolment') IS NOT NULL
+       AND to_regclass('builderenrollment') IS NULL THEN
+        ALTER TABLE builderenrolment RENAME TO builderenrollment;
+        ALTER TABLE builderenrollment
+            RENAME CONSTRAINT builderenrolment_pkey TO builderenrollment_pkey;
+        ALTER TABLE builderenrollment
+            RENAME CONSTRAINT builderenrolment_builder TO builderenrollment_builder;
+        ALTER INDEX IF EXISTS builderenrolment_token RENAME TO builderenrollment_token;
+        ALTER SEQUENCE IF EXISTS builderenrolment_id_seq RENAME TO builderenrollment_id_seq;
+    END IF;
+END $$;
+
 -- Primary keys are identity columns, so a row is inserted without an id and PostgreSQL assigns it.
 -- A database created by an earlier release still has the Hibernate sequences and a plain bigint
 -- column, so convert each table once: drop the sequence default if one is there, add GENERATED
@@ -23,7 +39,7 @@ BEGIN
                                   'projectpullrequest', 'buildcomment', 'buildreport', 'article',
                                   'auditevent', 'reportplugin', 'projectwebhook', 'webhookdelivery',
                                   'notificationpreference', 'notificationdelivery',
-                                  'builder', 'builderenrolment']
+                                  'builder', 'builderenrollment']
     LOOP
         IF to_regclass(target) IS NULL THEN
             CONTINUE;
@@ -199,7 +215,7 @@ END $$;
 
 CREATE INDEX IF NOT EXISTS build_owner_status ON build (ownerid, status);
 
--- Phase 3: builder registry and single-use enrolment tokens. Builds keep the display name they
+-- Phase 3: builder registry and single-use enrollment tokens. Builds keep the display name they
 -- claimed with; there is no FK so builds outlive builder deletion.
 ALTER TABLE build ADD COLUMN IF NOT EXISTS builderdisplayname character varying(255);
 
@@ -225,19 +241,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS builder_name_lower
 CREATE UNIQUE INDEX IF NOT EXISTS builder_credential
     ON builder (credentialhash) WHERE credentialhash IS NOT NULL;
 
-CREATE TABLE IF NOT EXISTS builderenrolment (
+CREATE TABLE IF NOT EXISTS builderenrollment (
     id bigint GENERATED ALWAYS AS IDENTITY,
     builderid bigint NOT NULL,
     tokenhash character varying(64) NOT NULL,
     expiresat timestamp(6) with time zone NOT NULL,
     usedat timestamp(6) with time zone,
     createdat timestamp(6) with time zone NOT NULL,
-    CONSTRAINT builderenrolment_pkey PRIMARY KEY (id),
-    CONSTRAINT builderenrolment_builder FOREIGN KEY (builderid) REFERENCES builder (id)
+    CONSTRAINT builderenrollment_pkey PRIMARY KEY (id),
+    CONSTRAINT builderenrollment_builder FOREIGN KEY (builderid) REFERENCES builder (id)
         ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS builderenrolment_token
-    ON builderenrolment (tokenhash);
+CREATE INDEX IF NOT EXISTS builderenrollment_token
+    ON builderenrollment (tokenhash);
 
 -- Shared upload rate state, so every replica enforces the same log interval and byte window.
 CREATE TABLE IF NOT EXISTS builderlograte (

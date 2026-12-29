@@ -33,7 +33,7 @@ public class Builder extends IdentifiedEntity {
   @Column(nullable = false, length = 20)
   public Status status = Status.PENDING;
 
-  /** SHA-256 hex of the bearer credential; null until enrolment and after revocation. */
+  /** SHA-256 hex of the bearer credential; null until enrollment and after revocation. */
   @Column(length = 64)
   public String credentialHash;
 

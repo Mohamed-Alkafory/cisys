@@ -32,15 +32,15 @@ import org.junit.jupiter.api.Test;
 
 @QuarkusTest
 class BuilderAuthTest {
-  @Inject BuilderEnrolmentService service;
-  @Inject BuilderEnrolRateLimiter limiter;
+  @Inject BuilderEnrollmentService service;
+  @Inject BuilderEnrollRateLimiter limiter;
 
   @BeforeEach
   void clean() {
     QuarkusTransaction.requiringNew()
         .run(() -> {
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
         });
     limiter = io.quarkus.arc.ClientProxy.unwrap(limiter);
@@ -52,7 +52,7 @@ class BuilderAuthTest {
     QuarkusTransaction.requiringNew()
         .run(() -> {
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
         });
   }
@@ -73,11 +73,11 @@ class BuilderAuthTest {
         });
   }
 
-  private static String enrol(String token) {
+  private static String enroll(String token) {
     return given()
         .contentType("application/json")
         .body(Map.of("token", token, "name", "agent", "version", "1.0", "slots", 2))
-        .post("/api/builder/enrol")
+        .post("/api/builder/enroll")
         .then()
         .statusCode(200)
         .body("builderId", notNullValue())
@@ -87,9 +87,9 @@ class BuilderAuthTest {
   }
 
   @Test
-  void enrolExchangesTheTokenOnceAndStoresOnlyHashes() {
+  void enrollExchangesTheTokenOnceAndStoresOnlyHashes() {
     Setup setup = newBuilder();
-    String credential = enrol(setup.token());
+    String credential = enroll(setup.token());
     assertTrue(credential.length() >= 32);
 
     Builder stored = QuarkusTransaction.requiringNew().call(() -> Builder.findById(setup.id()));
@@ -97,12 +97,12 @@ class BuilderAuthTest {
     assertEquals(sha256(credential), stored.credentialHash);
     assertEquals("1.0", stored.version);
     assertEquals(2, stored.slots);
-    assertTrue(countAudit("builder.enrol") >= 1);
+    assertTrue(countAudit("builder.enroll") >= 1);
 
     given()
         .contentType("application/json")
         .body(Map.of("token", setup.token()))
-        .post("/api/builder/enrol")
+        .post("/api/builder/enroll")
         .then()
         .statusCode(401);
     given()
@@ -122,20 +122,20 @@ class BuilderAuthTest {
         .run(() ->
             Build.getEntityManager()
                 .createNativeQuery(
-                    "update builderenrolment set expiresat = now() - interval '1 hour'"
+                    "update builderenrollment set expiresat = now() - interval '1 hour'"
                         + " where builderid = ?1")
                 .setParameter(1, setup.id())
                 .executeUpdate());
     given()
         .contentType("application/json")
         .body(Map.of("token", setup.token()))
-        .post("/api/builder/enrol")
+        .post("/api/builder/enroll")
         .then()
         .statusCode(401);
     given()
         .contentType("application/json")
         .body(Map.of("token", "not-a-real-token"))
-        .post("/api/builder/enrol")
+        .post("/api/builder/enroll")
         .then()
         .statusCode(401);
     Builder stored = QuarkusTransaction.requiringNew().call(() -> Builder.findById(setup.id()));
@@ -145,7 +145,7 @@ class BuilderAuthTest {
   @Test
   void revokedCredentialIsRejected() {
     Setup setup = newBuilder();
-    String credential = enrol(setup.token());
+    String credential = enroll(setup.token());
     assertTrue(QuarkusTransaction.requiringNew().call(() -> service.revoke(setup.id())));
     given()
         .header("Authorization", "Bearer " + credential)
@@ -186,31 +186,31 @@ class BuilderAuthTest {
     given()
         .contentType("application/json")
         .body("{not json")
-        .post("/api/builder/enrol")
+        .post("/api/builder/enroll")
         .then()
         .statusCode(400);
     given()
         .contentType("application/json")
         .body(Map.of())
-        .post("/api/builder/enrol")
+        .post("/api/builder/enroll")
         .then()
         .statusCode(400);
     given()
         .contentType("application/json")
         .body(Map.of("token", setup.token(), "slots", 0))
-        .post("/api/builder/enrol")
+        .post("/api/builder/enroll")
         .then()
         .statusCode(400);
     given()
         .contentType("application/json")
         .body(Map.of("token", setup.token(), "slots", 257))
-        .post("/api/builder/enrol")
+        .post("/api/builder/enroll")
         .then()
         .statusCode(400);
     given()
         .contentType("application/json")
         .body(Map.of("token", setup.token(), "version", "x".repeat(51)))
-        .post("/api/builder/enrol")
+        .post("/api/builder/enroll")
         .then()
         .statusCode(400);
   }
@@ -218,7 +218,7 @@ class BuilderAuthTest {
   @Test
   void builderRequestsAreAuditedAsTheBuilder() {
     Setup setup = newBuilder();
-    String credential = enrol(setup.token());
+    String credential = enroll(setup.token());
     Builder stored = QuarkusTransaction.requiringNew().call(() -> Builder.findById(setup.id()));
     given()
         .header("Authorization", "Bearer " + credential)
@@ -253,7 +253,7 @@ class BuilderAuthTest {
   @Test
   void aBuilderCredentialDoesNotAuthenticateTheUserApi() {
     Setup setup = newBuilder();
-    String credential = enrol(setup.token());
+    String credential = enroll(setup.token());
     given()
         .header("Authorization", "Bearer " + credential)
         .get("/api/projects")
@@ -266,13 +266,13 @@ class BuilderAuthTest {
     given()
         .contentType("application/json")
         .body("{\"token\":\"" + "x".repeat(3 * 1024 * 1024) + "\"}")
-        .post("/api/builder/enrol")
+        .post("/api/builder/enroll")
         .then()
         .statusCode(413);
   }
 
   @Test
-  void enrolRateLimitReturnsRetryAfter() {
+  void enrollRateLimitReturnsRetryAfter() {
     int requests = limiter.requests;
     int windowSeconds = limiter.windowSeconds;
     int maxClients = limiter.maxClients;
@@ -284,13 +284,13 @@ class BuilderAuthTest {
       given()
           .contentType("application/json")
           .body(Map.of("token", first.token()))
-          .post("/api/builder/enrol")
+          .post("/api/builder/enroll")
           .then()
           .statusCode(200);
       given()
           .contentType("application/json")
           .body(Map.of("token", "whatever"))
-          .post("/api/builder/enrol")
+          .post("/api/builder/enroll")
           .then()
           .statusCode(429)
           .header("Retry-After", notNullValue());

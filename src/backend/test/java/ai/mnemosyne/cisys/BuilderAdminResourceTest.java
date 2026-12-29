@@ -53,7 +53,7 @@ class BuilderAdminResourceTest {
           WebhookDelivery.deleteAll();
           ProjectWebhook.deleteAll();
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           Project.deleteAll();
         });
@@ -67,7 +67,7 @@ class BuilderAdminResourceTest {
           WebhookDelivery.deleteAll();
           ProjectWebhook.deleteAll();
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           Project.deleteAll();
         });
@@ -87,7 +87,7 @@ class BuilderAdminResourceTest {
         .body("name", is(name))
         .body("status", is("PENDING"))
         .body("slots", is(2))
-        .body("enrolmentToken", notNullValue())
+        .body("enrollmentToken", notNullValue())
         .extract()
         .jsonPath()
         .getLong("id");
@@ -104,9 +104,9 @@ class BuilderAdminResourceTest {
             .post("/api/builders")
             .then()
             .statusCode(201)
-            .body("enrolmentToken", notNullValue())
+            .body("enrollmentToken", notNullValue())
             .extract()
-            .path("enrolmentToken");
+            .path("enrollmentToken");
 
     Builder stored =
         QuarkusTransaction.requiringNew().call(() -> Builder.find("name = ?1", name).firstResult());
@@ -114,12 +114,13 @@ class BuilderAdminResourceTest {
     assertEquals(3, stored.slots);
     assertEquals(Builder.Status.PENDING, stored.status);
     assertNull(stored.credentialHash);
-    BuilderEnrolment enrolment =
+    BuilderEnrollment enrollment =
         QuarkusTransaction.requiringNew()
             .call(() ->
-                BuilderEnrolment.<BuilderEnrolment>find("builderId = ?1", stored.id).firstResult());
-    assertNotNull(enrolment);
-    assertEquals(sha256(token), enrolment.tokenHash, "the raw token must never be stored");
+                BuilderEnrollment.<BuilderEnrollment>find("builderId = ?1", stored.id)
+                    .firstResult());
+    assertNotNull(enrollment);
+    assertEquals(sha256(token), enrollment.tokenHash, "the raw token must never be stored");
 
     given()
         .get("/api/builders")

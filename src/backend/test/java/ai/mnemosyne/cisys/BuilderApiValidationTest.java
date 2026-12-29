@@ -36,7 +36,7 @@ import org.junit.jupiter.api.Test;
 /** HTTP-level validation of the builder control plane: bad input is a 4xx, never a 500. */
 @QuarkusTest
 class BuilderApiValidationTest {
-  @Inject BuilderEnrolmentService service;
+  @Inject BuilderEnrollmentService service;
 
   @TestHTTPResource("/")
   URL baseUrl;
@@ -50,7 +50,7 @@ class BuilderApiValidationTest {
     QuarkusTransaction.requiringNew()
         .run(() -> {
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           Project.deleteAll();
         });
@@ -70,7 +70,7 @@ class BuilderApiValidationTest {
         given()
             .contentType("application/json")
             .body(Map.of("token", token))
-            .post("/api/builder/enrol")
+            .post("/api/builder/enroll")
             .then()
             .statusCode(200)
             .body("credential", notNullValue())
@@ -94,7 +94,7 @@ class BuilderApiValidationTest {
     QuarkusTransaction.requiringNew()
         .run(() -> {
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           Project.deleteAll();
         });
@@ -392,7 +392,7 @@ class BuilderApiValidationTest {
         given()
             .contentType("application/json")
             .body(Map.of("token", otherCredential))
-            .post("/api/builder/enrol")
+            .post("/api/builder/enroll")
             .then()
             .statusCode(200)
             .extract()

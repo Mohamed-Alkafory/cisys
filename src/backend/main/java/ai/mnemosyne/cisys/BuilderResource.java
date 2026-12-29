@@ -35,7 +35,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
  * The remote-builder control plane. {@link BuilderAuthFilter} authenticates everything except the
- * enrol exchange, which proves possession of a single-use token instead.
+ * enroll exchange, which proves possession of a single-use token instead.
  */
 @Path("/api/builder")
 @PermitAll
@@ -51,8 +51,8 @@ public class BuilderResource {
   static final int MIN_EXIT_CODE = 0;
   static final int MAX_EXIT_CODE = 255;
 
-  @Inject BuilderEnrolmentService service;
-  @Inject BuilderEnrolRateLimiter limiter;
+  @Inject BuilderEnrollmentService service;
+  @Inject BuilderEnrollRateLimiter limiter;
   @Inject BuilderControlPlane control;
   @Inject SourceArchiveService sourceArchives;
   @Inject BuildLogs logs;
@@ -70,11 +70,11 @@ public class BuilderResource {
   @ConfigProperty(name = "cisys.builders.trusted-proxies")
   java.util.Optional<String> trustedProxies;
 
-  /** A single-use enrolment token and optional agent metadata. */
-  public record EnrolRequest(String token, String name, String version, Integer slots) {}
+  /** A single-use enrollment token and optional agent metadata. */
+  public record EnrollRequest(String token, String name, String version, Integer slots) {}
 
   /** The builder id and the credential shown only once. */
-  public record EnrolResponse(Long builderId, String credential) {}
+  public record EnrollResponse(Long builderId, String credential) {}
 
   /** A claim: the session, its slot count, and the builds the agent already knows about. */
   public record ClaimRequest(String sessionId, Integer slots, List<Long> running) {}
@@ -105,23 +105,23 @@ public class BuilderResource {
 
   /** Exchanges a single-use token for a builder credential. */
   @POST
-  @Path("/enrol")
+  @Path("/enroll")
   @Consumes(MediaType.APPLICATION_JSON)
   @Audited(
-      action = AuditAction.BUILDER_ENROL,
+      action = AuditAction.BUILDER_ENROLL,
       target = AuditTargetType.BUILDER,
-      summary = "Enrol builder")
-  public Response enrol(EnrolRequest input) {
+      summary = "Enroll builder")
+  public Response enroll(EnrollRequest input) {
     long retryAfter = limiter.acquire(clientAddress(), System.currentTimeMillis());
     if (retryAfter > 0) {
       return Response.status(429)
           .type(MediaType.APPLICATION_JSON)
           .header("Retry-After", retryAfter)
-          .entity(Map.of("error", "Too many enrolment attempts. Try again later."))
+          .entity(Map.of("error", "Too many enrollment attempts. Try again later."))
           .build();
     }
     if (input == null || input.token() == null || input.token().isBlank()) {
-      throw new BadRequestException("An enrolment token is required");
+      throw new BadRequestException("An enrollment token is required");
     }
     if (input.version() != null && input.version().length() > MAX_VERSION) {
       throw new BadRequestException("The builder version is too long");
@@ -129,24 +129,24 @@ public class BuilderResource {
     if (input.slots() != null && (input.slots() < 1 || input.slots() > MAX_SLOTS)) {
       throw new BadRequestException("Slots must be between 1 and " + MAX_SLOTS);
     }
-    BuilderEnrolmentService.Enrolment enrolment =
-        service.enrol(input.token(), input.version(), input.slots());
-    if (enrolment == null) {
+    BuilderEnrollmentService.Enrollment enrollment =
+        service.enroll(input.token(), input.version(), input.slots());
+    if (enrollment == null) {
       return Response.status(401)
           .type(MediaType.APPLICATION_JSON)
-          .entity(Map.of("error", "The enrolment token is invalid or expired"))
+          .entity(Map.of("error", "The enrollment token is invalid or expired"))
           .build();
     }
     audit.bestEffortSuccess(
-        AuditAction.BUILDER_ENROL,
+        AuditAction.BUILDER_ENROLL,
         AuditTargetType.BUILDER,
-        enrolment.builderId(),
-        enrolment.builderName(),
+        enrollment.builderId(),
+        enrollment.builderName(),
         (Long) null,
         (String) null,
-        "Enrolled builder " + enrolment.builderName(),
+        "Enrolled builder " + enrollment.builderName(),
         Map.of());
-    return Response.ok(new EnrolResponse(enrolment.builderId(), enrolment.credential())).build();
+    return Response.ok(new EnrollResponse(enrollment.builderId(), enrollment.credential())).build();
   }
 
   /** Claims work, replays unreported unacked builds, and reports ids to kill. */

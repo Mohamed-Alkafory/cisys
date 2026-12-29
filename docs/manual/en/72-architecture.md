@@ -10,7 +10,7 @@ The sources are in `src/backend/main/java/ai/mnemosyne/cisys`.
 
 * The data model uses JPA entities backed by [Hibernate ORM Panache](https://quarkus.io/guides/hibernate-orm-panache):
     * projects and access: `Project`, `ProjectMember`, `Team`, `TeamMember`, `ProjectBranch`, `ProjectPullRequest`, `ProjectSecret`
-    * builds: `Build`, `BuildComment`, `BuildReport`, `BuildSchedule`, `Builder`, `BuilderEnrolment`
+    * builds: `Build`, `BuildComment`, `BuildReport`, `BuildSchedule`, `Builder`, `BuilderEnrollment`
     * webhooks and notifications: `ProjectWebhook`, `WebhookDelivery`, `NotificationPreference`, `NotificationDelivery`
     * administration: `Settings`, `Branding`, `AllowedImage`, `NetworkHost`, `ReportPlugin`, `AuditEvent`, `Article`
 * HTTP endpoints use JAX-RS via [Quarkus REST](https://quarkus.io/guides/rest):

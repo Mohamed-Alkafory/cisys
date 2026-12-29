@@ -8,7 +8,16 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Pause, ShieldOff, Trash2 } from "lucide-react";
+import {
+  Check,
+  Copy,
+  CopyCheck,
+  Pause,
+  Plus,
+  ShieldOff,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
 import { Input } from "./components/ui/input";
@@ -138,11 +147,11 @@ export default function BuildersPanel({ api }) {
 
   async function copyToken() {
     try {
-      await navigator.clipboard.writeText(created.enrolmentToken);
+      await navigator.clipboard.writeText(created.enrollmentToken);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
-      setFormError(t("builders.enrol.copyFailed"));
+      setFormError(t("builders.enroll.copyFailed"));
     }
   }
 
@@ -338,44 +347,67 @@ export default function BuildersPanel({ api }) {
       </Card>
 
       <Dialog open={createOpen} onOpenChange={(open) => !open && closeCreate()}>
-        <DialogContent>
+        <DialogContent showCloseButton={false}>
           {created ? (
             <>
               <DialogHeader>
                 <DialogTitle>
-                  {t("builders.enrol.title", { name: created.name })}
+                  {t("builders.enroll.title", { name: created.name })}
                 </DialogTitle>
                 <DialogDescription>
-                  {t("builders.enrol.description")}
+                  {t("builders.enroll.description")}
                 </DialogDescription>
               </DialogHeader>
               <div className="form-field">
-                <Label htmlFor="builder-enrolment-token">
-                  {t("builders.enrol.token")}
+                <Label htmlFor="builder-enrollment-token">
+                  {t("builders.enroll.token")}
                 </Label>
                 <Input
-                  id="builder-enrolment-token"
+                  id="builder-enrollment-token"
                   readOnly
-                  value={created.enrolmentToken}
+                  value={created.enrollmentToken}
                 />
                 {formError && (
                   <div className="error-message" role="alert">
                     {formError}
                   </div>
                 )}
-                <p className="build-meta">{t("builders.enrol.hint")}</p>
+                <p className="build-meta">{t("builders.enroll.hint")}</p>
                 <code className="build-meta">
-                  {`curl -fsS -X POST "$CISYS_SERVER/api/builder/enrol" -H 'Content-Type: application/json' --data '{"token":"<token>"}'`}
+                  {`curl -fsS -X POST "$CISYS_SERVER/api/builder/enroll" -H 'Content-Type: application/json' --data '{"token":"<token>"}'`}
                 </code>
               </div>
-              <DialogFooter>
-                <Button type="button" variant="outline" onClick={copyToken}>
-                  {copied
-                    ? t("builders.enrol.copied")
-                    : t("builders.enrol.copy")}
+              <DialogFooter className="flex-row justify-end">
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="outline"
+                  onClick={copyToken}
+                  title={
+                    copied
+                      ? t("builders.enroll.copied")
+                      : t("builders.enroll.copy")
+                  }
+                  aria-label={
+                    copied
+                      ? t("builders.enroll.copied")
+                      : t("builders.enroll.copy")
+                  }
+                >
+                  {copied ? (
+                    <CopyCheck size={16} aria-hidden="true" />
+                  ) : (
+                    <Copy size={16} aria-hidden="true" />
+                  )}
                 </Button>
-                <Button type="button" onClick={closeCreate}>
-                  {t("builders.enrol.done")}
+                <Button
+                  type="button"
+                  size="icon"
+                  onClick={closeCreate}
+                  title={t("builders.enroll.done")}
+                  aria-label={t("builders.enroll.done")}
+                >
+                  <Check size={16} aria-hidden="true" />
                 </Button>
               </DialogFooter>
             </>
@@ -383,9 +415,6 @@ export default function BuildersPanel({ api }) {
             <form onSubmit={create} className="grid gap-4">
               <DialogHeader>
                 <DialogTitle>{t("builders.addDialog.title")}</DialogTitle>
-                <DialogDescription>
-                  {t("builders.addDialog.description")}
-                </DialogDescription>
               </DialogHeader>
               <div className="form-field">
                 <Label htmlFor="builder-name">
@@ -420,12 +449,25 @@ export default function BuildersPanel({ api }) {
                   {formError}
                 </div>
               )}
-              <DialogFooter>
-                <Button type="button" variant="outline" onClick={closeCreate}>
-                  {t("builders.addDialog.cancel")}
+              <DialogFooter className="flex-row justify-end">
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="outline"
+                  onClick={closeCreate}
+                  title={t("builders.addDialog.cancel")}
+                  aria-label={t("builders.addDialog.cancel")}
+                >
+                  <X size={16} aria-hidden="true" />
                 </Button>
-                <Button type="submit" disabled={creating}>
-                  {t("builders.addDialog.submit")}
+                <Button
+                  type="submit"
+                  size="icon"
+                  disabled={creating}
+                  title={t("builders.addDialog.submit")}
+                  aria-label={t("builders.addDialog.submit")}
+                >
+                  <Plus size={16} aria-hidden="true" />
                 </Button>
               </DialogFooter>
             </form>

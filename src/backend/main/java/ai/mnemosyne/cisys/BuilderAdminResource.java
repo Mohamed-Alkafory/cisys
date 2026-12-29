@@ -37,7 +37,7 @@ public class BuilderAdminResource {
   static final int MAX_NAME = 100;
   static final int MAX_SLOTS = 256;
 
-  @Inject BuilderEnrolmentService service;
+  @Inject BuilderEnrollmentService service;
   @Inject SecurityIdentity identity;
   @Inject AuditService audit;
 
@@ -48,7 +48,7 @@ public class BuilderAdminResource {
     beforeCreateHook = hook;
   }
 
-  /** The admin's view of a builder; it never includes a credential or enrolment token. */
+  /** The admin's view of a builder; it never includes a credential or enrollment token. */
   public record BuilderView(
       Long id,
       String name,
@@ -73,7 +73,7 @@ public class BuilderAdminResource {
     }
   }
 
-  /** The create response shows the enrolment token exactly once. */
+  /** The create response shows the enrollment token exactly once. */
   public record CreatedBuilder(
       Long id,
       String name,
@@ -83,7 +83,7 @@ public class BuilderAdminResource {
       Instant lastSeenAt,
       Instant createdAt,
       Instant revokedAt,
-      String enrolmentToken) {
+      String enrollmentToken) {
     static CreatedBuilder of(Builder b, String token) {
       return new CreatedBuilder(
           b.id,
@@ -98,7 +98,7 @@ public class BuilderAdminResource {
     }
   }
 
-  /** A request to create a builder; the response carries its one-time enrolment token. */
+  /** A request to create a builder; the response carries its one-time enrollment token. */
   public record CreateBuilder(String name, Integer slots) {}
 
   /** Lists all builders. */
@@ -108,7 +108,7 @@ public class BuilderAdminResource {
     return Builder.<Builder>list("order by name").stream().map(BuilderView::of).toList();
   }
 
-  /** Creates a builder and its single-use enrolment token. */
+  /** Creates a builder and its single-use enrollment token. */
   @POST
   @Transactional
   @Consumes(MediaType.APPLICATION_JSON)
@@ -156,7 +156,7 @@ public class BuilderAdminResource {
       throw e;
     }
 
-    BuilderEnrolmentService.Issued issued = service.issueToken(builder);
+    BuilderEnrollmentService.Issued issued = service.issueToken(builder);
     audit.success(
         AuditAction.BUILDER_CREATE,
         AuditTargetType.BUILDER,
@@ -167,13 +167,13 @@ public class BuilderAdminResource {
         "Created builder " + builder.name,
         AuditDetails.of("slots", builder.slots));
     audit.success(
-        AuditAction.BUILDER_ENROLMENT_CREATE,
+        AuditAction.BUILDER_ENROLLMENT_CREATE,
         AuditTargetType.BUILDER,
         builder.id,
         builder.name,
         (Long) null,
         (String) null,
-        "Issued an enrolment token for " + builder.name,
+        "Issued an enrollment token for " + builder.name,
         Map.of());
     return Response.status(201).entity(CreatedBuilder.of(builder, issued.token())).build();
   }

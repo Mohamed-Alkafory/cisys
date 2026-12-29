@@ -7,7 +7,7 @@ operator-facing setup is in [BUILDING.md](BUILDING.md#run-a-builder-agent).
 
 ## Roles and identity
 
-- A builder is enrolled once with a single-use, time-limited token. `POST /api/builder/enrol`
+- A builder is enrolled once with a single-use, time-limited token. `POST /api/builder/enroll`
   exchanges the token for a builder id and a credential. The credential is shown once and is kept
   in a mode-600 file, because the agent sends it as a bearer token.
 - Every other endpoint under `/api/builder` requires that credential. The server resolves it to the
@@ -27,7 +27,7 @@ operator-facing setup is in [BUILDING.md](BUILDING.md#run-a-builder-agent).
 
 ## Lifecycle
 
-1. **Enrol** (`POST /api/builder/enrol`, no bearer token): body `{token,version,slots}`,
+1. **Enroll** (`POST /api/builder/enroll`, no bearer token): body `{token,version,slots}`,
    response `{builderId,credential}`. The request is rate limited per client address and audited.
 2. **Claim** (`POST /api/builder/claim`): body `{sessionId,slots,running}`, response
    `{jobs:[...],kill:[...]}`. `running` is the set of builds the agent already has. `kill` lists

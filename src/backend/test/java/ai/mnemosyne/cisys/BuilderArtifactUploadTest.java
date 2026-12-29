@@ -47,7 +47,7 @@ class BuilderArtifactUploadTest {
     QuarkusTransaction.requiringNew()
         .run(() -> {
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           Project.deleteAll();
         });
@@ -99,7 +99,7 @@ class BuilderArtifactUploadTest {
     QuarkusTransaction.requiringNew()
         .run(() -> {
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           Project.deleteAll();
         });

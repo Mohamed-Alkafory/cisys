@@ -18,13 +18,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The builder registry: issue single-use enrolment tokens, exchange them for credentials, and apply
- * the admin drain/revoke/delete actions. Every state change is a conditional update so a revoked or
- * deleted builder cannot come back through a stale request.
+ * The builder registry: issue single-use enrollment tokens, exchange them for credentials, and
+ * apply the admin drain/revoke/delete actions. Every state change is a conditional update so a
+ * revoked or deleted builder cannot come back through a stale request.
  */
 @ApplicationScoped
-public class BuilderEnrolmentService {
-  /** How long an issued enrolment token stays valid. */
+public class BuilderEnrollmentService {
+  /** How long an issued enrollment token stays valid. */
   static final Duration TOKEN_TTL = Duration.ofHours(24);
 
   @Inject SourceArchiveService sourceArchives;
@@ -33,8 +33,8 @@ public class BuilderEnrolmentService {
   /** The raw token and the builder it belongs to; only the caller may show the token. */
   record Issued(Builder builder, String token) {}
 
-  /** The credential returned once from {@link #enrol}. */
-  record Enrolment(Long builderId, String builderName, String credential) {}
+  /** The credential returned once from {@link #enroll}. */
+  record Enrollment(Long builderId, String builderName, String credential) {}
 
   /** Whether the caller revoked the builder, and the running builds it terminated. */
   record Revocation(boolean revoked, List<Long> terminatedBuilds) {}
@@ -42,33 +42,33 @@ public class BuilderEnrolmentService {
   /** Creates the single-use token in the caller's transaction. */
   Issued issueToken(Builder builder) {
     String token = BuilderTokens.newToken();
-    BuilderEnrolment enrolment = new BuilderEnrolment();
-    enrolment.builderId = builder.id;
-    enrolment.tokenHash = BuilderTokens.hash(token);
-    enrolment.createdAt = Instant.now();
-    enrolment.expiresAt = enrolment.createdAt.plus(TOKEN_TTL);
-    enrolment.persist();
+    BuilderEnrollment enrollment = new BuilderEnrollment();
+    enrollment.builderId = builder.id;
+    enrollment.tokenHash = BuilderTokens.hash(token);
+    enrollment.createdAt = Instant.now();
+    enrollment.expiresAt = enrollment.createdAt.plus(TOKEN_TTL);
+    enrollment.persist();
     return new Issued(builder, token);
   }
 
   /**
-   * Exchanges an enrolment token for a credential. The token is consumed by a conditional update,
+   * Exchanges an enrollment token for a credential. The token is consumed by a conditional update,
    * so two concurrent exchanges cannot both succeed. Returns {@code null} for an unknown, expired,
    * used, revoked, or draining builder.
    */
-  Enrolment enrol(String token, String version, Integer slots) {
+  Enrollment enroll(String token, String version, Integer slots) {
     if (token == null || token.isBlank()) {
       return null;
     }
     String hash = BuilderTokens.hash(token);
-    return QuarkusTransaction.requiringNew().call(() -> enrolInTransaction(hash, version, slots));
+    return QuarkusTransaction.requiringNew().call(() -> enrollInTransaction(hash, version, slots));
   }
 
-  Enrolment enrolInTransaction(String hash, String version, Integer slots) {
+  Enrollment enrollInTransaction(String hash, String version, Integer slots) {
     EntityManager em = Build.getEntityManager();
     var ids =
         em.createNativeQuery(
-                "select builderid from builderenrolment"
+                "select builderid from builderenrollment"
                     + " where tokenhash = ?1 and usedat is null and expiresat > now()")
             .setParameter(1, hash)
             .getResultList();
@@ -78,7 +78,7 @@ public class BuilderEnrolmentService {
     long builderId = ((Number) ids.get(0)).longValue();
     int changed =
         em.createNativeQuery(
-                "update builderenrolment set usedat = now()"
+                "update builderenrollment set usedat = now()"
                     + " where tokenhash = ?1 and usedat is null and expiresat > now()")
             .setParameter(1, hash)
             .executeUpdate();
@@ -106,7 +106,7 @@ public class BuilderEnrolmentService {
     if (applied != 1) {
       return null;
     }
-    return new Enrolment(builderId, builder.name, credential);
+    return new Enrollment(builderId, builder.name, credential);
   }
 
   /** Resolves an Authorization bearer credential. Returns {@code null} when it is not valid. */
@@ -221,7 +221,7 @@ public class BuilderEnrolmentService {
     if (running > 0) {
       throw new IllegalStateException("The builder still has running builds");
     }
-    em.createNativeQuery("delete from builderenrolment where builderid = ?1")
+    em.createNativeQuery("delete from builderenrollment where builderid = ?1")
         .setParameter(1, id)
         .executeUpdate();
     em.remove(builder);

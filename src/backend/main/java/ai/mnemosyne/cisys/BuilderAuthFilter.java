@@ -26,7 +26,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
  * Guards every {@code /api/builder/*} endpoint. The feature is hidden as a 404 while builders are
  * disabled; requests must use TLS unless they come from loopback (or insecure mode is explicitly
  * enabled); the bearer credential is hashed and resolved to a builder; and oversized bodies are
- * rejected before they are deserialized. The unauthenticated enrol exchange only skips the bearer
+ * rejected before they are deserialized. The unauthenticated enroll exchange only skips the bearer
  * check, not the transport or body checks.
  */
 @Provider
@@ -50,7 +50,7 @@ public class BuilderAuthFilter implements ContainerRequestFilter {
   @ConfigProperty(name = "cisys.builders.max-artifact-body-bytes", defaultValue = "104857600")
   long maxArtifactBodyBytes;
 
-  @Inject BuilderEnrolmentService service;
+  @Inject BuilderEnrollmentService service;
   @Inject BuildRunner runner;
   @Inject BuilderRequestContext builderContext;
   @Context HttpServerRequest http;
@@ -80,8 +80,8 @@ public class BuilderAuthFilter implements ContainerRequestFilter {
               .build());
       return;
     }
-    boolean enrol = path.equals("/api/builder/enrol");
-    if (!enrol) {
+    boolean enroll = path.equals("/api/builder/enroll");
+    if (!enroll) {
       String credential = bearer(context.getHeaderString(HttpHeaders.AUTHORIZATION));
       Builder builder = service.authenticated(credential);
       if (builder == null) {

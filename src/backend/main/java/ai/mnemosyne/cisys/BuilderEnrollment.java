@@ -14,7 +14,7 @@ import java.time.Instant;
 
 /** A single-use token that exchanges for a builder credential. Only the SHA-256 hash is stored. */
 @Entity
-public class BuilderEnrolment extends IdentifiedEntity {
+public class BuilderEnrollment extends IdentifiedEntity {
   @Column(nullable = false)
   public Long builderId;
 

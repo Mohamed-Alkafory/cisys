@@ -345,10 +345,10 @@
       "failed": "Unable to create the builder.",
       "created": "Created builder {{name}}."
     },
-    "enrol": {
-      "title": "Enrol {{name}}",
+    "enroll": {
+      "title": "Enroll {{name}}",
       "description": "This token is shown once. It expires in 24 hours and can be used by one agent only.",
-      "token": "Enrolment token",
+      "token": "Enrollment token",
       "hint": "Exchange it on the builder host, then write the returned credential to a mode-600 file. The credential must never be pasted into this page.",
       "copy": "Copy token",
       "copied": "Copied",
@@ -357,7 +357,6 @@
     },
     "addDialog": {
       "title": "Add builder",
-      "description": "The agent claims builds from this server. It needs the enrolment token that is issued after creation.",
       "cancel": "Cancel",
       "submit": "Create builder"
     },

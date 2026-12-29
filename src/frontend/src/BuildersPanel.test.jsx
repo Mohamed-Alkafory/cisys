@@ -105,7 +105,38 @@ describe("BuildersPanel", () => {
     expect(add.querySelector("svg")).toBeTruthy();
   });
 
-  it("creates a builder and shows its enrolment token once", async () => {
+  it("uses icon-only buttons with tooltips in the add dialog", async () => {
+    const api = panelApi({
+      "/builders": (opts) =>
+        opts.method === "POST"
+          ? { id: 3, name: "builder-c", enrollmentToken: "tok-123" }
+          : builders,
+    });
+    render(<BuildersPanel api={api} />);
+    await screen.findByText("builder-a");
+    const expectIcon = (name) => {
+      const button = screen.getByRole("button", { name });
+      expect(button.getAttribute("title")).toBe(name);
+      expect(button.textContent.trim()).toBe("");
+      expect(button.querySelector("svg")).toBeTruthy();
+    };
+
+    fireEvent.click(screen.getByRole("button", { name: "Add builder" }));
+    expectIcon("Cancel");
+    expectIcon("Create builder");
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "builder-c" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create builder" }));
+    await screen.findByLabelText("Enrollment token");
+    expectIcon("Copy token");
+    expectIcon("Done");
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  });
+
+  it("creates a builder and shows its enrollment token once", async () => {
     const api = panelApi({
       "/builders": (opts) =>
         opts.method === "POST"
@@ -114,7 +145,7 @@ describe("BuildersPanel", () => {
               name: "builder-c",
               status: "PENDING",
               slots: 1,
-              enrolmentToken: "tok-123",
+              enrollmentToken: "tok-123",
             }
           : builders,
     });
@@ -130,9 +161,9 @@ describe("BuildersPanel", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Create builder" }));
 
-    const token = await screen.findByLabelText("Enrolment token");
+    const token = await screen.findByLabelText("Enrollment token");
     expect(token.value).toBe("tok-123");
-    expect(document.querySelectorAll("#builder-enrolment-token")).toHaveLength(
+    expect(document.querySelectorAll("#builder-enrollment-token")).toHaveLength(
       1,
     );
     expect(screen.queryByText("tok-123")).toBeNull();
@@ -143,7 +174,7 @@ describe("BuildersPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() =>
-      expect(screen.queryByLabelText("Enrolment token")).toBeNull(),
+      expect(screen.queryByLabelText("Enrollment token")).toBeNull(),
     );
   });
 
@@ -164,7 +195,7 @@ describe("BuildersPanel", () => {
               name: "builder-c",
               status: "PENDING",
               slots: 1,
-              enrolmentToken: "tok-123",
+              enrollmentToken: "tok-123",
             }
           : builders,
     });
@@ -176,7 +207,7 @@ describe("BuildersPanel", () => {
       target: { value: "builder-c" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Create builder" }));
-    await screen.findByLabelText("Enrolment token");
+    await screen.findByLabelText("Enrollment token");
 
     fireEvent.click(screen.getByRole("button", { name: "Copy token" }));
     expect((await screen.findByRole("alert")).textContent).toContain(

@@ -78,7 +78,7 @@ class SourceArchiveServiceTest {
           WebhookDelivery.deleteAll();
           ProjectWebhook.deleteAll();
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           Project.deleteAll();
         });
@@ -105,7 +105,7 @@ class SourceArchiveServiceTest {
           WebhookDelivery.deleteAll();
           ProjectWebhook.deleteAll();
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           Project.deleteAll();
         });

@@ -57,7 +57,7 @@ class BuilderLogUploadTest {
         .run(() -> {
           AuditEvent.deleteAll();
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           Project.deleteAll();
         });
@@ -115,7 +115,7 @@ class BuilderLogUploadTest {
         .run(() -> {
           AuditEvent.deleteAll();
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           Project.deleteAll();
         });

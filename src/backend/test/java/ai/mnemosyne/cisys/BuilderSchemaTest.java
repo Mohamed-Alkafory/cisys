@@ -17,7 +17,7 @@ import java.util.Locale;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-/** Phase 3 builder registry schema: the builder, enrolment, and display-name columns. */
+/** Phase 3 builder registry schema: the builder, enrollment, and display-name columns. */
 @QuarkusTest
 class BuilderSchemaTest {
 
@@ -57,10 +57,10 @@ class BuilderSchemaTest {
                     "sessionheartbeatat")),
         "builder columns: " + columns("builder"));
     assertTrue(
-        columns("builderenrolment")
+        columns("builderenrollment")
             .containsAll(
                 Set.of("id", "builderid", "tokenhash", "expiresat", "usedat", "createdat")),
-        "builderenrolment columns: " + columns("builderenrolment"));
+        "builderenrollment columns: " + columns("builderenrollment"));
     assertTrue(
         columns("build").contains("builderdisplayname"), "build.builderdisplayname is missing");
   }

@@ -71,13 +71,13 @@ The Keycloak admin console (<http://localhost:9180/admin>) uses `admin` / `admin
 
 The remote-builder agent API is separate from the browser session. Everything under `/api/builder/*`
 is rejected with `404` while `cisys.builders.enabled` is false. The unauthenticated `POST
-/api/builder/enrol` exchanges a single-use, time-limited enrolment token for a builder credential
+/api/builder/enroll` exchanges a single-use, time-limited enrollment token for a builder credential
 and is limited per client address. Every other endpoint requires that credential as a bearer token
 and is scoped to the owning builder. The API requires TLS: a direct plain-HTTP request from a
 non-loopback address is rejected unless it terminates at an address listed in
 `cisys.builders.trusted-proxies`, in which case only the proxy's own rightmost `X-Forwarded-Proto`
 is honoured. Forwarded client addresses are likewise trusted only from a listed proxy, for both the
-enrolment rate limit and audit. Builders are started, leased and completed with a session id, and
+enrollment rate limit and audit. Builders are started, leased and completed with a session id, and
 the API is hidden from the frontend for anyone without the `admin` role.
 
 The source download (`GET /api/builder/builds/{id}/source`) is a tar of the checked-out revision. It

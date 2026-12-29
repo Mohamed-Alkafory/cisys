@@ -117,7 +117,7 @@ class RemoteAgentEndToEndTest {
     QuarkusTransaction.requiringNew()
         .run(() -> {
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           AllowedImage.deleteAll();
           Project.deleteAll();
@@ -129,7 +129,7 @@ class RemoteAgentEndToEndTest {
     QuarkusTransaction.requiringNew()
         .run(() -> {
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           AllowedImage.deleteAll();
           Project.deleteAll();
@@ -178,7 +178,7 @@ class RemoteAgentEndToEndTest {
 
   private final List<CaseRow> rows = new java.util.ArrayList<>();
 
-  private String enrolBuilder() {
+  private String enrollBuilder() {
     String name = "e2e-" + UUID.randomUUID().toString().substring(0, 8);
     io.restassured.response.Response created =
         given()
@@ -186,11 +186,11 @@ class RemoteAgentEndToEndTest {
             .body(Map.of("name", name, "slots", 1))
             .post("/api/builders");
     created.then().statusCode(201);
-    String token = created.path("enrolmentToken");
+    String token = created.path("enrollmentToken");
     return given()
         .contentType("application/json")
         .body(Map.of("token", token))
-        .post("/api/builder/enrol")
+        .post("/api/builder/enroll")
         .then()
         .statusCode(200)
         .extract()
@@ -219,7 +219,7 @@ class RemoteAgentEndToEndTest {
   private CaseRow oneCase(
       String label, String step, int expectedExit, String artifactsYaml, boolean manual)
       throws Exception {
-    String credential = enrolBuilder();
+    String credential = enrollBuilder();
     Path repo = temp.resolve("repo-" + label);
     String revision = createRepository(repo, step, artifactsYaml);
     Long project = createProject(repo);
@@ -552,7 +552,7 @@ class RemoteAgentEndToEndTest {
     long previousFlush = logs.flushIntervalMillis();
     logs.flushInterval(1000);
     try {
-      String credential = enrolBuilder();
+      String credential = enrollBuilder();
       Path repo = temp.resolve("repo-cancel");
       String revision = createRepository(repo, "trap '' TERM; echo started; sleep 300", null);
       Long project = createProject(repo);

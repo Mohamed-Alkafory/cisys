@@ -32,7 +32,7 @@ class BuilderDisabledTest {
     given()
         .contentType("application/json")
         .body(Map.of("token", "anything"))
-        .post("/api/builder/enrol")
+        .post("/api/builder/enroll")
         .then()
         .statusCode(404);
     given()

@@ -34,7 +34,7 @@ import org.junit.jupiter.api.Test;
 @QuarkusTest
 class BuilderControlPlaneTest {
   @Inject BuilderControlPlane control;
-  @Inject BuilderEnrolmentService service;
+  @Inject BuilderEnrollmentService service;
   @Inject BuildRunner runner;
 
   Long builder;
@@ -56,7 +56,7 @@ class BuilderControlPlaneTest {
     QuarkusTransaction.requiringNew()
         .run(() -> {
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           Project.deleteAll();
         });
@@ -74,7 +74,7 @@ class BuilderControlPlaneTest {
     QuarkusTransaction.requiringNew()
         .run(() -> {
           Build.deleteAll();
-          BuilderEnrolment.deleteAll();
+          BuilderEnrollment.deleteAll();
           Builder.deleteAll();
           Project.deleteAll();
         });
