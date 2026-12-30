@@ -178,6 +178,35 @@ describe("BuildersPanel", () => {
     );
   });
 
+  it("keeps the add dialog open until the enrollment token arrives", async () => {
+    let finishCreation;
+    const pending = new Promise((resolve) => {
+      finishCreation = resolve;
+    });
+    const api = panelApi({
+      "/builders": (opts) => (opts.method === "POST" ? pending : builders),
+    });
+    render(<BuildersPanel api={api} />);
+    await screen.findByText("builder-a");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add builder" }));
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "builder-c" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create builder" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel" }).disabled).toBe(true);
+
+    finishCreation({ id: 3, name: "builder-c", enrollmentToken: "tok-123" });
+    expect((await screen.findByLabelText("Enrollment token")).value).toBe(
+      "tok-123",
+    );
+  });
+
   it("shows the recovery hint when copying the token fails", async () => {
     Object.defineProperty(navigator, "clipboard", {
       value: {

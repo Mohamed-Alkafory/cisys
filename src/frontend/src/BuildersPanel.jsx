@@ -110,6 +110,7 @@ export default function BuildersPanel({ api }) {
   }
 
   function closeCreate() {
+    if (creating) return;
     setCreateOpen(false);
     setCreated(null);
     setCopied(false);
@@ -455,6 +456,7 @@ export default function BuildersPanel({ api }) {
                   size="icon"
                   variant="outline"
                   onClick={closeCreate}
+                  disabled={creating}
                   title={t("builders.addDialog.cancel")}
                   aria-label={t("builders.addDialog.cancel")}
                 >
