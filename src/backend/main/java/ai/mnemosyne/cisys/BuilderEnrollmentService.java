@@ -29,6 +29,7 @@ public class BuilderEnrollmentService {
 
   @Inject SourceArchiveService sourceArchives;
   @Inject NotificationService notifications;
+  @Inject BuildMetrics metrics;
 
   /** The raw token and the builder it belongs to; only the caller may show the token. */
   record Issued(Builder builder, String token) {}
@@ -93,18 +94,28 @@ public class BuilderEnrollmentService {
     }
     String credential = BuilderTokens.newToken();
     int boundedSlots = slots == null ? builder.slots : slots;
-    int applied =
+    @SuppressWarnings("unchecked")
+    List<Object> previousStatuses =
         em.createNativeQuery(
-                "update builder set credentialhash = ?1, status = 'ONLINE',"
+                "with old as (select status from builder where id = ?4"
+                    + " and status in ('PENDING', 'OFFLINE', 'ONLINE'))"
+                    + " update builder b set credentialhash = ?1, status = 'ONLINE',"
                     + " version = ?2, slots = ?3, lastseenat = now()"
-                    + " where id = ?4 and status in ('PENDING', 'OFFLINE', 'ONLINE')")
+                    + " from old where b.id = ?4"
+                    + " and b.status in ('PENDING', 'OFFLINE', 'ONLINE')"
+                    + " returning old.status")
             .setParameter(1, BuilderTokens.hash(credential))
             .setParameter(2, version)
             .setParameter(3, boundedSlots)
             .setParameter(4, builderId)
-            .executeUpdate();
-    if (applied != 1) {
+            .getResultList();
+    if (previousStatuses.size() != 1) {
       return null;
+    }
+    if (metrics != null) {
+      metrics.builderStatusTransitionAfterCommit(
+          Builder.Status.valueOf(String.valueOf(previousStatuses.get(0))), Builder.Status.ONLINE);
+      metrics.builderEventAfterCommit(BuildMetrics.BuilderEvent.ENROLLED);
     }
     return new Enrollment(builderId, builder.name, credential);
   }
@@ -126,13 +137,27 @@ public class BuilderEnrollmentService {
   }
 
   boolean drainInTransaction(long id) {
-    return Build.getEntityManager()
+    @SuppressWarnings("unchecked")
+    List<Object> previousStatuses =
+        Build.getEntityManager()
             .createNativeQuery(
-                "update builder set status = 'DRAINING'"
-                    + " where id = ?1 and status in ('PENDING', 'ONLINE', 'OFFLINE')")
+                "with old as (select status from builder where id = ?1"
+                    + " and status in ('PENDING', 'ONLINE', 'OFFLINE'))"
+                    + " update builder b set status = 'DRAINING'"
+                    + " from old where b.id = ?1"
+                    + " and b.status in ('PENDING', 'ONLINE', 'OFFLINE')"
+                    + " returning old.status")
             .setParameter(1, id)
-            .executeUpdate()
-        == 1;
+            .getResultList();
+    if (previousStatuses.size() != 1) {
+      return false;
+    }
+    if (metrics != null) {
+      metrics.builderStatusTransitionAfterCommit(
+          Builder.Status.valueOf(String.valueOf(previousStatuses.get(0))), Builder.Status.DRAINING);
+      metrics.builderEventAfterCommit(BuildMetrics.BuilderEvent.DRAINED);
+    }
+    return true;
   }
 
   /**
@@ -145,15 +170,24 @@ public class BuilderEnrollmentService {
 
   Revocation revokeInTransaction(long id) {
     EntityManager em = Build.getEntityManager();
-    int changed =
+    @SuppressWarnings("unchecked")
+    List<Object> previousStatuses =
         em.createNativeQuery(
-                "update builder set status = 'REVOKED', credentialhash = null,"
+                "with old as (select status from builder where id = ?1"
+                    + " and status <> 'REVOKED')"
+                    + " update builder b set status = 'REVOKED', credentialhash = null,"
                     + " revokedat = now(), activesession = null, sessionheartbeatat = null"
-                    + " where id = ?1 and status <> 'REVOKED'")
+                    + " from old where b.id = ?1 and b.status <> 'REVOKED'"
+                    + " returning old.status")
             .setParameter(1, id)
-            .executeUpdate();
-    if (changed == 0) {
+            .getResultList();
+    if (previousStatuses.size() != 1) {
       return new Revocation(false, List.of());
+    }
+    if (metrics != null) {
+      metrics.builderStatusTransitionAfterCommit(
+          Builder.Status.valueOf(String.valueOf(previousStatuses.get(0))), Builder.Status.REVOKED);
+      metrics.builderEventAfterCommit(BuildMetrics.BuilderEvent.REVOKED);
     }
     List<Long> terminated = terminateRunningBuilds(em, id);
     return new Revocation(true, terminated);
@@ -174,7 +208,8 @@ public class BuilderEnrollmentService {
     List<Long> terminated = new ArrayList<>();
     for (Number number : ids) {
       long buildId = number.longValue();
-      int changed =
+      @SuppressWarnings("unchecked")
+      List<Object[]> changedRows =
           em.createNativeQuery(
                   "update build set"
                       + " status = case when cancelrequested then 'CANCELLED' else 'FAILED' end,"
@@ -182,15 +217,21 @@ public class BuilderEnrollmentService {
                       + " then 'Builder revoked after cancellation' else 'Builder revoked' end,"
                       + " finishedat = now()"
                       + " where id = ?1 and ownerid = ?2 and location = 'REMOTE'"
-                      + " and status = 'RUNNING'")
+                      + " and status = 'RUNNING'"
+                      + " returning id, status, location, trigger, startedat, finishedat")
               .setParameter(1, buildId)
               .setParameter(2, builderId)
-              .executeUpdate();
-      if (changed == 1) {
+              .getResultList();
+      if (!changedRows.isEmpty()) {
+        Object[] row = changedRows.get(0);
         terminated.add(buildId);
         WebhookService.enqueue(buildId);
         notifications.enqueueBuildFinished(buildId);
         sourceArchives.deleteAfterCommit(buildId);
+        if (metrics != null) {
+          BuildMetrics.completedAfterCommit(metrics, row, 1);
+          metrics.terminationAfterCommit(BuildMetrics.Termination.BUILDER_REVOKED);
+        }
       }
     }
     return terminated;
@@ -225,6 +266,9 @@ public class BuilderEnrollmentService {
         .setParameter(1, id)
         .executeUpdate();
     em.remove(builder);
+    if (metrics != null) {
+      metrics.builderEventAfterCommit(BuildMetrics.BuilderEvent.DELETED);
+    }
     return true;
   }
 }

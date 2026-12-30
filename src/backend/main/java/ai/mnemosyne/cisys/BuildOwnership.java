@@ -39,6 +39,7 @@ public class BuildOwnership {
 
   @Inject SourceArchiveService sourceArchives;
   @Inject NotificationService notifications;
+  @Inject BuildMetrics metrics;
 
   /** Test seam: the reaper's startup grace is server-local, unlike the database-time leases. */
   void resetStartup(Instant at) {
@@ -91,6 +92,13 @@ public class BuildOwnership {
     }
     Build build = em.find(Build.class, id);
     em.refresh(build);
+    if (metrics != null) {
+      metrics.claimedAfterCommit(
+          build.location,
+          build.trigger,
+          BuildMetrics.Claim.CLAIMED,
+          BuildMetrics.durationBetween(build.requestedAt, build.startedAt));
+    }
     return build;
   }
 
@@ -163,14 +171,17 @@ public class BuildOwnership {
         && status != Build.Status.CANCELLED) {
       throw new IllegalArgumentException("Build completion status must be terminal");
     }
-    return Build.getEntityManager()
+    @SuppressWarnings("unchecked")
+    List<Object[]> updated =
+        Build.getEntityManager()
             .createNativeQuery(
                 "update build set"
                     + " status = case when cancelrequested then 'CANCELLED' else ?1 end,"
                     + " exitcode = ?2, imagedigest = ?3, logtruncated = ?4,"
                     + " failurereason = ?5, finishedat = now()"
                     + " where id = ?6 and ownerid = ?7 and ownersession = ?8"
-                    + " and status = 'RUNNING' and location = 'REMOTE'")
+                    + " and status = 'RUNNING' and location = 'REMOTE'"
+                    + " returning status, location, trigger, startedat, finishedat")
             .setParameter(1, status.name())
             .setParameter(2, exitCode)
             .setParameter(3, imageDigest)
@@ -179,8 +190,12 @@ public class BuildOwnership {
             .setParameter(6, id)
             .setParameter(7, ownerId)
             .setParameter(8, session)
-            .executeUpdate()
-        == 1;
+            .getResultList();
+    if (updated.isEmpty()) {
+      return false;
+    }
+    recordCompleted(updated.get(0));
+    return true;
   }
 
   /**
@@ -210,7 +225,7 @@ public class BuildOwnership {
   private int reapExpiredRows(String column, String reason, long grace) {
     EntityManager em = Build.getEntityManager();
     @SuppressWarnings("unchecked")
-    List<Number> ids =
+    List<Object[]> updated =
         em.createNativeQuery(
                 "update build set"
                     + " status = case when cancelrequested then 'CANCELLED' else 'FAILED' end,"
@@ -222,16 +237,32 @@ public class BuildOwnership {
                     + " is not null and "
                     + column
                     + " < now() - make_interval(secs => ?2)"
-                    + " returning id")
+                    + " returning id, status, location, trigger, startedat, finishedat")
             .setParameter(1, reason)
             .setParameter(2, grace)
             .getResultList();
-    for (Number number : ids) {
-      long id = number.longValue();
+    for (Object[] row : updated) {
+      long id = ((Number) row[0]).longValue();
       WebhookService.enqueue(id);
       notifications.enqueueBuildFinished(id);
       sourceArchives.deleteAfterCommit(id);
+      recordCompleted(row, 1);
     }
-    return ids.size();
+    if (metrics != null && !updated.isEmpty()) {
+      metrics.terminationsAfterCommit(
+          "deadlineat".equals(column)
+              ? BuildMetrics.Termination.DEADLINE_EXCEEDED
+              : BuildMetrics.Termination.LEASE_EXPIRED,
+          updated.size());
+    }
+    return updated.size();
+  }
+
+  private void recordCompleted(Object[] row) {
+    recordCompleted(row, 0);
+  }
+
+  private void recordCompleted(Object[] row, int offset) {
+    BuildMetrics.completedAfterCommit(metrics, row, offset);
   }
 }

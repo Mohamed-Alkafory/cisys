@@ -153,6 +153,15 @@ class BuildIntegrityTest {
   // ---------- A. index and migration objects ----------
 
   @Test
+  void runningLocationIndexCoversRunningBuildsByLocation() {
+    String def = indexDef("build_running_location").toLowerCase(java.util.Locale.ROOT);
+    assertTrue(def.contains("(location)"), "running-location index definition: " + def);
+    assertTrue(
+        def.contains(" where ") && def.contains("'running'"),
+        "running-location index is not partial: " + def);
+  }
+
+  @Test
   void branchNumberAndRetentionIndexesExist() {
     assertTrue(
         indexDef("build_project_branch_number").contains("(projectid, branch, number DESC)"),

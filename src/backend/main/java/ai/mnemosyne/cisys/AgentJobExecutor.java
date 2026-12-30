@@ -21,6 +21,8 @@ import java.util.Set;
 final class AgentJobExecutor {
   private static final System.Logger LOG = System.getLogger(AgentJobExecutor.class.getName());
 
+  static final BuildExecution.PhaseObserver PHASE_OBSERVER = BuildExecution.PhaseObserver.NOOP;
+
   private final AgentTransport transport;
   private final String session;
   private final BuildRuntime runtime;
@@ -145,7 +147,8 @@ final class AgentJobExecutor {
               (workflow, checkout, line) -> {},
               new AgentArtifacts(transport, job.buildId(), session, cancellation),
               new AgentNetwork(runtime.runtime, job.networkPorts()),
-              () -> true);
+              () -> true,
+              PHASE_OBSERVER);
       BuildJob build =
           new BuildJob(
               job.buildId(),

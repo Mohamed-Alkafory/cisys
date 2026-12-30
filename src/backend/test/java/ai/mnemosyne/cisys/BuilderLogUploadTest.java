@@ -14,6 +14,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Meter;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.response.Response;
@@ -21,11 +24,13 @@ import jakarta.inject.Inject;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.Collectors;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,6 +46,8 @@ class BuilderLogUploadTest {
   @Inject BuilderLogUploads uploads;
   @Inject BuildLogs logs;
   @Inject DataSource dataSource;
+  @Inject MeterRegistry registry;
+  @Inject BuildMetrics buildMetrics;
 
   Long builder;
   Long project;
@@ -51,6 +58,7 @@ class BuilderLogUploadTest {
     control = io.quarkus.arc.ClientProxy.unwrap(control);
     uploads = io.quarkus.arc.ClientProxy.unwrap(uploads);
     logs = io.quarkus.arc.ClientProxy.unwrap(logs);
+    buildMetrics = io.quarkus.arc.ClientProxy.unwrap(buildMetrics);
     uploads.minIntervalMillis = 0;
     uploads.reset();
     QuarkusTransaction.requiringNew()
@@ -119,6 +127,156 @@ class BuilderLogUploadTest {
           Builder.deleteAll();
           Project.deleteAll();
         });
+  }
+
+  @Test
+  void uploadMetricsCountAcceptedBytesRejectionsAndBoundedLabels() {
+    double acceptedBefore = transferCount("log", "accepted", "other");
+    double bytesBefore = transferBytes("log");
+
+    byte[] data = utf8("hello\n");
+    assertEquals(200, upload(0, BuilderLogUploads.hex(data), data, SESSION).statusCode());
+    assertEquals(acceptedBefore + 1, transferCount("log", "accepted", "other"));
+    assertEquals(bytesBefore + data.length, transferBytes("log"));
+    assertEquals(
+        Set.of("kind", "result", "reason"),
+        tagKeys("cisys.builds.transfers", "kind", "log", "result", "accepted", "reason", "other"));
+    assertEquals(Set.of("kind"), tagKeys("cisys.builds.transfer.bytes", "kind", "log"));
+    assertEquals(bytesBefore + data.length, transferBytes("log"), "accepted bytes counted once");
+
+    double gapBefore = transferCount("log", "rejected", "gap");
+    byte[] wrongOffset = utf8("x");
+    assertEquals(
+        409, upload(5, BuilderLogUploads.hex(wrongOffset), wrongOffset, SESSION).statusCode());
+    assertEquals(gapBefore + 1, transferCount("log", "rejected", "gap"));
+
+    double checksumBefore = transferCount("log", "rejected", "checksum");
+    assertEquals(400, upload(6, "0".repeat(64), data, SESSION).statusCode());
+    assertEquals(checksumBefore + 1, transferCount("log", "rejected", "checksum"));
+
+    uploads.minIntervalMillis = 60_000;
+    byte[] fast = utf8("a");
+    double rateBefore = transferCount("log", "rejected", "rate_limited");
+    long bytesBeforeFast = (long) transferBytes("log");
+    assertEquals(200, upload(6, BuilderLogUploads.hex(fast), fast, SESSION).statusCode());
+    byte[] fastSecond = utf8("b");
+    assertEquals(
+        429, upload(7, BuilderLogUploads.hex(fastSecond), fastSecond, SESSION).statusCode());
+    assertEquals(rateBefore + 1, transferCount("log", "rejected", "rate_limited"));
+    assertEquals(bytesBeforeFast + 1, (long) transferBytes("log"));
+
+    uploads.minIntervalMillis = 0;
+    uploads.maxChunkBytes = 2;
+    double tooLargeBefore = transferCount("log", "rejected", "too_large");
+    byte[] big = utf8("abc");
+    assertEquals(413, upload(7, BuilderLogUploads.hex(big), big, SESSION).statusCode());
+    assertEquals(tooLargeBefore + 1, transferCount("log", "rejected", "too_large"));
+
+    uploads.maxChunkBytes = 1_048_576;
+    double notOwnerBefore = transferCount("log", "rejected", "not_owner");
+    byte[] one = utf8("c");
+    assertEquals(409, upload(7, BuilderLogUploads.hex(one), one, "other-session").statusCode());
+    assertEquals(notOwnerBefore + 1, transferCount("log", "rejected", "not_owner"));
+    QuarkusTransaction.requiringNew()
+        .run(() ->
+            Build.getEntityManager()
+                .createNativeQuery("update build set ownerid = ownerid + 1 where id = ?1")
+                .setParameter(1, build)
+                .executeUpdate());
+    assertEquals(404, upload(7, BuilderLogUploads.hex(one), one, SESSION).statusCode());
+    assertEquals(notOwnerBefore + 2, transferCount("log", "rejected", "not_owner"));
+
+    double otherBefore = transferCount("log", "rejected", "other");
+    given()
+        .header("Authorization", "Bearer " + CREDENTIAL)
+        .header("X-Cisys-Session", SESSION)
+        .header("X-Cisys-Log-Sha256", BuilderLogUploads.hex(one))
+        .contentType("application/octet-stream")
+        .body(one)
+        .post("/api/builder/builds/" + build + "/log")
+        .then()
+        .statusCode(400);
+    assertEquals(otherBefore + 1, transferCount("log", "rejected", "other"));
+  }
+
+  @Test
+  void unexpectedLogUploadFailureIsRecordedOnceAndMetricsFailuresDoNotBreakUploads() {
+    double failedBefore = transferCount("log", "failed", "other");
+    assertThrows(
+        NullPointerException.class,
+        () -> uploads.upload(builder, build, SESSION, 0, BuilderLogUploads.hex(new byte[0]), null));
+    assertEquals(failedBefore + 1, transferCount("log", "failed", "other"));
+
+    MeterRegistry saved = buildMetrics.registry;
+    buildMetrics.registry = null;
+    try {
+      byte[] data = utf8("safe\n");
+      assertEquals(200, upload(0, BuilderLogUploads.hex(data), data, SESSION).statusCode());
+      assertEquals("safe\n", logs.readAll(build));
+      assertEquals(
+          400, upload(6, "0".repeat(64), data, SESSION).statusCode(), "validation still works");
+    } finally {
+      buildMetrics.registry = saved;
+    }
+  }
+
+  @Test
+  void authFailuresAndUnrelatedBuilderProtocolRequestsAreNotTransfers() {
+    String[] categories =
+        new String[] {
+          "accepted:other", "rejected:too_large", "rejected:checksum", "rejected:gap",
+          "rejected:rate_limited", "rejected:not_owner", "rejected:other", "failed:other"
+        };
+    double[] before = new double[categories.length];
+    for (int i = 0; i < categories.length; i++) {
+      String[] parts = categories[i].split(":");
+      before[i] = transferCount("log", parts[0], parts[1]);
+    }
+    byte[] data = utf8("x");
+    given()
+        .header("Authorization", "Bearer wrong")
+        .header("X-Cisys-Session", SESSION)
+        .header("X-Cisys-Log-Offset", "0")
+        .header("X-Cisys-Log-Sha256", BuilderLogUploads.hex(data))
+        .contentType("application/octet-stream")
+        .body(data)
+        .post("/api/builder/builds/" + build + "/log")
+        .then()
+        .statusCode(401);
+    given()
+        .header("Authorization", "Bearer " + CREDENTIAL)
+        .contentType("application/json")
+        .body(
+            java.util.Map.of(
+                "sessionId", SESSION, "version", "1.0", "slots", 1, "running", List.of()))
+        .post("/api/builder/heartbeat")
+        .then()
+        .statusCode(200);
+    for (int i = 0; i < categories.length; i++) {
+      String[] parts = categories[i].split(":");
+      assertEquals(
+          before[i], transferCount("log", parts[0], parts[1]), "must not count " + categories[i]);
+    }
+  }
+
+  private double transferCount(String kind, String result, String reason) {
+    Counter counter =
+        registry
+            .find("cisys.builds.transfers")
+            .tags("kind", kind, "result", result, "reason", reason)
+            .counter();
+    return counter == null ? 0 : counter.count();
+  }
+
+  private double transferBytes(String kind) {
+    Counter counter = registry.find("cisys.builds.transfer.bytes").tag("kind", kind).counter();
+    return counter == null ? 0 : counter.count();
+  }
+
+  private Set<String> tagKeys(String name, String... tags) {
+    Meter meter = registry.find(name).tags(tags).meter();
+    assertTrue(meter != null, "missing meter " + name);
+    return meter.getId().getTags().stream().map(tag -> tag.getKey()).collect(Collectors.toSet());
   }
 
   private byte[] utf8(String text) {

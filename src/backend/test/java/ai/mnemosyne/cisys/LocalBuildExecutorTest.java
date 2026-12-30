@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -55,6 +56,26 @@ class LocalBuildExecutorTest {
 
     synchronized List<String> all() {
       return List.copyOf(events);
+    }
+  }
+
+  static final class RecordingPhases implements BuildExecution.PhaseObserver {
+    record Entry(BuildExecution.Phase phase, boolean success, Duration duration) {}
+
+    private final List<Entry> entries = new ArrayList<>();
+
+    @Override
+    public synchronized void record(
+        BuildExecution.Phase phase, boolean success, Duration duration) {
+      entries.add(new Entry(phase, success, duration));
+    }
+
+    synchronized List<Entry> all() {
+      return List.copyOf(entries);
+    }
+
+    synchronized List<Entry> forPhase(BuildExecution.Phase phase) {
+      return entries.stream().filter(e -> e.phase() == phase).toList();
     }
   }
 
@@ -304,6 +325,27 @@ class LocalBuildExecutorTest {
       boolean requireLocalMirror,
       Cache cache)
       throws Exception {
+    return run(
+        buildBehavior,
+        timeoutMinutes,
+        logMaxBytes,
+        cancelWhen,
+        artifacts,
+        requireLocalMirror,
+        cache,
+        BuildExecution.PhaseObserver.NOOP);
+  }
+
+  private Outcome run(
+      String buildBehavior,
+      int timeoutMinutes,
+      long logMaxBytes,
+      CancelWhen cancelWhen,
+      boolean artifacts,
+      boolean requireLocalMirror,
+      Cache cache,
+      BuildExecution.PhaseObserver phases)
+      throws Exception {
     Events events = new Events();
     Log log = new Log(events);
     Progress progress = new Progress();
@@ -332,7 +374,8 @@ class LocalBuildExecutorTest {
               assertTrue(Files.isDirectory(dir), "the artifact directory exists before collection");
             },
             (dir, allowlist, line) -> null,
-            () -> true);
+            () -> true,
+            phases);
     BuildOutcome outcome =
         new LocalBuildExecutor(runtime).execute(job(() -> null, requireLocalMirror), ctx);
     return new Outcome(outcome, log, events, workspace.workspace);
@@ -365,7 +408,8 @@ class LocalBuildExecutorTest {
             (workflow, checkout, line) -> {},
             (workflow, dir, line) -> {},
             (dir, allowlist, line) -> null,
-            () -> true);
+            () -> true,
+            BuildExecution.PhaseObserver.NOOP);
     BuildOutcome outcome = new LocalBuildExecutor(runtime).execute(job(() -> null, false), ctx);
     return new Outcome(outcome, log, events, null);
   }
@@ -517,6 +561,7 @@ class LocalBuildExecutorTest {
     Log log = new Log(events);
     Workspace workspace = new Workspace(false);
     AtomicInteger materialized = new AtomicInteger();
+    RecordingPhases phases = new RecordingPhases();
     BuildRuntime runtime =
         new BuildRuntime(
             script("exit 0").toString(),
@@ -536,7 +581,8 @@ class LocalBuildExecutorTest {
             (workflow, checkout, line) -> {},
             (workflow, dir, line) -> {},
             (dir, allowlist, line) -> null,
-            () -> true);
+            () -> true,
+            phases);
     BuildOutcome outcome =
         new LocalBuildExecutor(runtime)
             .execute(
@@ -553,6 +599,74 @@ class LocalBuildExecutorTest {
             .contains(
                 "Build failed during checkout or container execution (IllegalStateException)"),
         log.text());
+    assertEquals(1, phases.forPhase(BuildExecution.Phase.WORKSPACE_PREPARE).size());
+    assertFalse(phases.forPhase(BuildExecution.Phase.WORKSPACE_PREPARE).get(0).success());
+    assertEquals(1, phases.forPhase(BuildExecution.Phase.CLEANUP).size());
+    assertTrue(phases.forPhase(BuildExecution.Phase.CLEANUP).get(0).success());
+    assertTrue(phases.forPhase(BuildExecution.Phase.IMAGE_BUILD).isEmpty());
+  }
+
+  @Test
+  void successfulLocalBuildRecordsEachObservablePhaseOnce() throws Exception {
+    RecordingPhases phases = new RecordingPhases();
+    Outcome run = run("exit 0", 10, 1_000_000, CancelWhen.NEVER, true, false, new Cache(), phases);
+    assertEquals(BuildOutcome.Status.PASSED, run.outcome().status(), run.log().text());
+    List<BuildExecution.Phase> recorded =
+        phases.all().stream().map(RecordingPhases.Entry::phase).toList();
+    assertEquals(
+        List.of(
+            BuildExecution.Phase.WORKSPACE_PREPARE,
+            BuildExecution.Phase.CACHE_RESTORE,
+            BuildExecution.Phase.IMAGE_BUILD,
+            BuildExecution.Phase.CACHE_SAVE,
+            BuildExecution.Phase.ARTIFACTS_COLLECT,
+            BuildExecution.Phase.REPORTS_RUN,
+            BuildExecution.Phase.CLEANUP),
+        recorded);
+    assertTrue(phases.all().stream().allMatch(RecordingPhases.Entry::success));
+    assertTrue(
+        phases.all().stream().noneMatch(e -> e.duration().isNegative()),
+        "phase durations are non-negative");
+    assertTrue(
+        phases.forPhase(BuildExecution.Phase.CONTAINER_RUN).isEmpty(),
+        "RUN steps are covered by image.build for both Podman and Docker");
+  }
+
+  @Test
+  void failedBuildMarksImageBuildFailedAndSkipsCacheSave() throws Exception {
+    RecordingPhases phases = new RecordingPhases();
+    Outcome run = run("exit 3", 10, 1_000_000, CancelWhen.NEVER, false, false, new Cache(), phases);
+    assertEquals(BuildOutcome.Status.FAILED, run.outcome().status(), run.log().text());
+    assertEquals(1, phases.forPhase(BuildExecution.Phase.IMAGE_BUILD).size());
+    assertFalse(phases.forPhase(BuildExecution.Phase.IMAGE_BUILD).get(0).success());
+    assertTrue(phases.forPhase(BuildExecution.Phase.CACHE_SAVE).isEmpty());
+    assertEquals(1, phases.forPhase(BuildExecution.Phase.REPORTS_RUN).size());
+    assertTrue(phases.forPhase(BuildExecution.Phase.REPORTS_RUN).get(0).success());
+    assertEquals(1, phases.forPhase(BuildExecution.Phase.CLEANUP).size());
+    assertTrue(phases.forPhase(BuildExecution.Phase.CLEANUP).get(0).success());
+  }
+
+  @Test
+  void cancelledBuildMarksTheInterruptedPhaseFailedAndStillRecordsCleanup() throws Exception {
+    RecordingPhases phases = new RecordingPhases();
+    Outcome run = run("sleep 30", 10, 1_000_000, CancelWhen.DURING_RUN, false, false, null, phases);
+    assertEquals(BuildOutcome.Status.CANCELLED, run.outcome().status(), run.log().text());
+    assertEquals(1, phases.forPhase(BuildExecution.Phase.IMAGE_BUILD).size());
+    assertFalse(phases.forPhase(BuildExecution.Phase.IMAGE_BUILD).get(0).success());
+    assertTrue(phases.forPhase(BuildExecution.Phase.REPORTS_RUN).isEmpty());
+    assertEquals(1, phases.forPhase(BuildExecution.Phase.CLEANUP).size());
+    assertTrue(phases.forPhase(BuildExecution.Phase.CLEANUP).get(0).success());
+  }
+
+  @Test
+  void phaseObserverFailureNeverChangesBuildExecution() throws Exception {
+    BuildExecution.PhaseObserver broken =
+        (phase, success, duration) -> {
+          throw new IllegalStateException("metrics unavailable");
+        };
+    Outcome run = run("exit 0", 10, 1_000_000, CancelWhen.NEVER, false, false, null, broken);
+    assertEquals(BuildOutcome.Status.PASSED, run.outcome().status(), run.log().text());
+    assertFalse(Files.exists(run.workspace()), "cleanup still ran");
   }
 
   @Test

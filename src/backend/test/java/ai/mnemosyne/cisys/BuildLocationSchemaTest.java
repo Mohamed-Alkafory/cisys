@@ -193,9 +193,22 @@ class BuildLocationSchemaTest {
           1L,
           constraintCount(schema, "project", "project_buildlocation_check"),
           "fresh project location check");
+      assertEquals(
+          1L, indexCount(schema, "build_running_location"), "fresh running-location index");
     } finally {
       update("drop schema if exists " + schema + " cascade");
     }
+  }
+
+  private static long indexCount(String schema, String name) {
+    return ((Number)
+            Build.getEntityManager()
+                .createNativeQuery(
+                    "select count(*) from pg_indexes" + " where schemaname = ?1 and indexname = ?2")
+                .setParameter(1, schema)
+                .setParameter(2, name)
+                .getSingleResult())
+        .longValue();
   }
 
   private static long constraintCount(String schema, String table, String name) {

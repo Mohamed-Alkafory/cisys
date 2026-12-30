@@ -46,6 +46,7 @@ class BuilderLogUploads {
 
   @Inject BuildLogs logs;
   @Inject DataSource dataSource;
+  @Inject BuildMetrics metrics;
 
   /** The new stored size and the advertised minimum interval. */
   record Uploaded(long offset, long minIntervalMillis) {}
@@ -82,25 +83,67 @@ class BuilderLogUploads {
 
   Uploaded upload(
       Long builderId, Long buildId, String session, long offset, String sha256, byte[] data) {
-    requireOwnedRunning(builderId, buildId, session);
-    if (maxChunkBytes > 0 && data.length > maxChunkBytes) {
-      throw new TooLarge();
-    }
-    if (sha256 == null || !sha256.equalsIgnoreCase(hex(data))) {
-      throw new Checksum();
-    }
-    consumeRate(builderId, data.length, System.currentTimeMillis());
     try {
-      long size = logs.appendOwned(buildId, builderId, session, offset, logMaxBytes, data);
-      return new Uploaded(size, minIntervalMillis);
-    } catch (BuildLogs.NotOwned e) {
-      throw new NotFound();
-    } catch (BuildLogs.SessionMismatch e) {
-      throw new SessionMismatch();
-    } catch (BuildLogs.OffsetMismatch e) {
-      throw new Gap(e.expected);
-    } catch (BuildLogs.LogFull e) {
-      throw new TooLarge();
+      requireOwnedRunning(builderId, buildId, session);
+      if (maxChunkBytes > 0 && data.length > maxChunkBytes) {
+        throw new TooLarge();
+      }
+      if (sha256 == null || !sha256.equalsIgnoreCase(hex(data))) {
+        throw new Checksum();
+      }
+      consumeRate(builderId, data.length, System.currentTimeMillis());
+      try {
+        long size = logs.appendOwned(buildId, builderId, session, offset, logMaxBytes, data);
+        recordAccepted(data.length);
+        return new Uploaded(size, minIntervalMillis);
+      } catch (BuildLogs.NotOwned e) {
+        throw new NotFound();
+      } catch (BuildLogs.SessionMismatch e) {
+        throw new SessionMismatch();
+      } catch (BuildLogs.OffsetMismatch e) {
+        throw new Gap(e.expected);
+      } catch (BuildLogs.LogFull e) {
+        throw new TooLarge();
+      }
+    } catch (NotFound e) {
+      recordRejected(BuildMetrics.TransferRejection.NOT_OWNER);
+      throw e;
+    } catch (SessionMismatch e) {
+      recordRejected(BuildMetrics.TransferRejection.NOT_OWNER);
+      throw e;
+    } catch (TooLarge e) {
+      recordRejected(BuildMetrics.TransferRejection.TOO_LARGE);
+      throw e;
+    } catch (Checksum e) {
+      recordRejected(BuildMetrics.TransferRejection.CHECKSUM);
+      throw e;
+    } catch (Gap e) {
+      recordRejected(BuildMetrics.TransferRejection.GAP);
+      throw e;
+    } catch (TooFast e) {
+      recordRejected(BuildMetrics.TransferRejection.RATE_LIMITED);
+      throw e;
+    } catch (RuntimeException e) {
+      recordFailed();
+      throw e;
+    }
+  }
+
+  private void recordAccepted(long bytes) {
+    if (metrics != null) {
+      metrics.transferAccepted(BuildMetrics.TransferKind.LOG, bytes);
+    }
+  }
+
+  private void recordRejected(BuildMetrics.TransferRejection reason) {
+    if (metrics != null) {
+      metrics.transferRejected(BuildMetrics.TransferKind.LOG, reason);
+    }
+  }
+
+  private void recordFailed() {
+    if (metrics != null) {
+      metrics.transferFailed(BuildMetrics.TransferKind.LOG);
     }
   }
 

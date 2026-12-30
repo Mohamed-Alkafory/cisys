@@ -10,6 +10,7 @@ package ai.mnemosyne.cisys;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -334,5 +335,13 @@ class AgentJobExecutorTest {
     assertEquals("FAILED", result.status());
     assertTrue(cancellation.isCancelled(), "a fatal source response must cancel the build");
     assertEquals(List.of("FAILED"), new ArrayList<>(transport.completions));
+  }
+
+  @Test
+  void remoteAgentExecutionSuppliesTheNoOpPhaseObserver() {
+    assertSame(
+        BuildExecution.PhaseObserver.NOOP,
+        AgentJobExecutor.PHASE_OBSERVER,
+        "remote execution must not emit local backend phase metrics");
   }
 }

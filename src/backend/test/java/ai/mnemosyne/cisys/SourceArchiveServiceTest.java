@@ -14,6 +14,10 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Meter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
@@ -36,6 +40,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -43,6 +48,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import org.eclipse.jgit.api.Git;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,6 +61,8 @@ class SourceArchiveServiceTest {
   @Inject SourceArchiveService archives;
   @Inject RepositoryMirror mirrors;
   @Inject CredentialCipher cipher;
+  @Inject MeterRegistry registry;
+  @Inject BuildMetrics buildMetrics;
 
   private static final String CREDENTIAL = "builder-test-credential";
   private static final String OTHER_CREDENTIAL = "other-test-credential";
@@ -76,6 +84,8 @@ class SourceArchiveServiceTest {
     archives.archiveStartedHook = null;
     archives.writeFailure = null;
     archives.deleteFailure = null;
+    archives.clearCachedArchives();
+    buildMetrics = io.quarkus.arc.ClientProxy.unwrap(buildMetrics);
     QuarkusTransaction.requiringNew()
         .run(() -> {
           WebhookDelivery.deleteAll();
@@ -276,8 +286,132 @@ class SourceArchiveServiceTest {
     String config = new String(files.get(".git/config"), StandardCharsets.UTF_8);
     assertFalse(config.toLowerCase().contains("extraheader"), config);
 
+    double terminalBefore = cleanupCount("terminal", "success");
     archives.delete(id);
     assertFalse(Files.exists(archive.path()));
+    assertEquals(1.0, cleanupCount("terminal", "success") - terminalBefore);
+  }
+
+  @Test
+  void archiveCreationMetricsCountAttemptsDurationAndExcludeCacheHits() throws Exception {
+    String revision = commitRepo(Map.of("README.md", "hello\n"), Map.of());
+    Long id = remoteBuild(revision, true);
+    double successBefore = createdCount("success");
+    double failureBefore = createdCount("failure");
+    double durationSuccessBefore = durationCount("success");
+    double durationFailureBefore = durationCount("failure");
+    long durationTotalBefore = durationTotal("success");
+    long wallStartNanos = System.nanoTime();
+
+    SourceArchiveService.Archive archive = archives.getOrBuild(builder, id, "session-a");
+    long wallElapsedNanos = System.nanoTime() - wallStartNanos;
+    assertEquals(1.0, createdCount("success") - successBefore);
+    assertEquals(0.0, createdCount("failure") - failureBefore);
+    assertEquals(1.0, durationCount("success") - durationSuccessBefore);
+    assertEquals(0.0, durationCount("failure") - durationFailureBefore);
+    long durationAfterFirst = durationTotal("success");
+    long recordedNanos = durationAfterFirst - durationTotalBefore;
+    assertTrue(recordedNanos > 0);
+    assertTrue(
+        recordedNanos <= wallElapsedNanos + 1_000_000,
+        "creation duration must be bounded by the observed request time, was "
+            + recordedNanos
+            + "ns for a "
+            + wallElapsedNanos
+            + "ns request");
+    assertEquals(Set.of("result"), tagKeys("cisys.source_archives.created", "result", "success"));
+    assertEquals(Set.of("result"), tagKeys("cisys.source_archives.duration", "result", "success"));
+
+    SourceArchiveService.Archive cached = archives.getOrBuild(builder, id, "session-a");
+    assertEquals(archive.path(), cached.path());
+    assertEquals(1.0, createdCount("success") - successBefore, "cache hits are not creations");
+    assertEquals(1.0, durationCount("success") - durationSuccessBefore);
+    assertEquals(durationAfterFirst, durationTotal("success"), "cache hits do not record duration");
+
+    Long broken = remoteBuild(revision, true);
+    archives.writeFailure =
+        new java.nio.file.FileSystemException("write", "source.tar", "No space left on device");
+    try {
+      assertThrows(
+          SourceArchiveService.Failed.class,
+          () -> archives.getOrBuild(builder, broken, "session-a"));
+    } finally {
+      archives.writeFailure = null;
+    }
+    assertEquals(1.0, createdCount("failure") - failureBefore);
+    assertEquals(1.0, durationCount("failure") - durationFailureBefore);
+    assertEquals(Set.of("result"), tagKeys("cisys.source_archives.created", "result", "failure"));
+    assertEquals(Set.of("result"), tagKeys("cisys.source_archives.duration", "result", "failure"));
+  }
+
+  @Test
+  void cleanupMetricsCoverTerminalFailureStartupAndPeriodicTriggersOnce() throws Exception {
+    clearArchiveRoot();
+    long id = 987654340L;
+    Path archive = Files.createDirectories(archives.root().resolve("archive-" + id + "-metric"));
+    Path work = Files.createDirectories(archives.root().resolve("work-" + id + "-metric"));
+    Files.writeString(archive.resolve("source.tar"), "pending");
+    Files.writeString(work.resolve("checkout"), "pending");
+    double successBefore = cleanupCount("terminal", "success");
+    double failureBefore = cleanupCount("terminal", "failure");
+    archives.delete(id);
+    assertEquals(2.0, cleanupCount("terminal", "success") - successBefore);
+    assertEquals(0.0, cleanupCount("terminal", "failure") - failureBefore);
+    assertEquals(
+        Set.of("trigger", "result"),
+        tagKeys("cisys.source_archives.cleanup", "trigger", "terminal", "result", "success"));
+
+    clearArchiveRoot();
+    long failingId = 987654341L;
+    Path failing =
+        Files.createDirectories(archives.root().resolve("archive-" + failingId + "-metric"));
+    Files.writeString(failing.resolve("source.tar"), "pending");
+    double failureSuccessBefore = cleanupCount("terminal", "success");
+    double failureFailureBefore = cleanupCount("terminal", "failure");
+    archives.deleteFailure = new IOException("the filesystem is busy");
+    try {
+      archives.delete(failingId);
+    } finally {
+      archives.deleteFailure = null;
+    }
+    assertEquals(1.0, cleanupCount("terminal", "failure") - failureFailureBefore);
+    assertEquals(0.0, cleanupCount("terminal", "success") - failureSuccessBefore);
+    clearArchiveRoot();
+
+    Path orphan = Files.createDirectories(archives.root().resolve("archive-987654342-startup"));
+    Path unknown = Files.createDirectories(archives.root().resolve("leftover-metric"));
+    double startupSuccessBefore = cleanupCount("startup", "success");
+    double startupFailureBefore = cleanupCount("startup", "failure");
+    archives.reconcile(null);
+    assertEquals(1.0, cleanupCount("startup", "success") - startupSuccessBefore);
+    assertEquals(0.0, cleanupCount("startup", "failure") - startupFailureBefore);
+    assertFalse(Files.exists(orphan));
+    assertTrue(Files.isDirectory(unknown));
+    clearArchiveRoot();
+
+    Path periodic = Files.createDirectories(archives.root().resolve("archive-987654343-periodic"));
+    double periodicSuccessBefore = cleanupCount("periodic", "success");
+    double periodicFailureBefore = cleanupCount("periodic", "failure");
+    archives.sweepOrphans();
+    assertEquals(1.0, cleanupCount("periodic", "success") - periodicSuccessBefore);
+    assertEquals(0.0, cleanupCount("periodic", "failure") - periodicFailureBefore);
+    assertFalse(Files.exists(periodic));
+  }
+
+  @Test
+  void archiveMetricsFailuresDoNotBreakArchiveOperations() throws Exception {
+    String revision = commitRepo(Map.of("README.md", "hello\n"), Map.of());
+    Long id = remoteBuild(revision, true);
+    MeterRegistry saved = buildMetrics.registry;
+    buildMetrics.registry = null;
+    try {
+      SourceArchiveService.Archive archive = archives.getOrBuild(builder, id, "session-a");
+      assertTrue(Files.isRegularFile(archive.path()));
+      archives.delete(id);
+      assertFalse(Files.exists(archive.path()));
+    } finally {
+      buildMetrics.registry = saved;
+    }
   }
 
   @Test
@@ -442,6 +576,10 @@ class SourceArchiveServiceTest {
     String revision = commitRepo(Map.of("README.md", "hello\n"), Map.of());
     Long id = remoteBuild(revision, true);
     SourceArchiveService.Archive archive = archives.getOrBuild(builder, id, "session-a");
+    double completedBefore = completedRemoteFailedPoll();
+    double sourceArchiveBefore = terminationSourceArchive();
+    double expiredBefore = cleanupCount("expired", "success");
+    double terminalBefore = cleanupCount("terminal", "success");
     Thread.sleep(2100);
     assertThrows(
         SourceArchiveService.Expired.class, () -> archives.getOrBuild(builder, id, "session-a"));
@@ -449,6 +587,28 @@ class SourceArchiveServiceTest {
     Build stored = QuarkusTransaction.requiringNew().call(() -> Build.findById(id));
     assertEquals(Build.Status.FAILED, stored.status);
     assertEquals("Source archive expired", stored.failureReason);
+    assertEquals(1.0, completedRemoteFailedPoll() - completedBefore);
+    assertEquals(1.0, terminationSourceArchive() - sourceArchiveBefore);
+    assertEquals(1.0, cleanupCount("expired", "success") - expiredBefore);
+    assertEquals(0.0, cleanupCount("terminal", "success") - terminalBefore);
+    assertEquals(
+        Set.of("trigger", "result"),
+        tagKeys("cisys.source_archives.cleanup", "trigger", "expired", "result", "success"));
+  }
+
+  private double completedRemoteFailedPoll() {
+    Counter counter =
+        registry
+            .find("cisys.builds.completed")
+            .tags("location", "remote", "outcome", "failed", "trigger", "poll")
+            .counter();
+    return counter == null ? 0 : counter.count();
+  }
+
+  private double terminationSourceArchive() {
+    Counter counter =
+        registry.find("cisys.builds.terminations").tag("reason", "source_archive").counter();
+    return counter == null ? 0 : counter.count();
   }
 
   @Test
@@ -668,6 +828,8 @@ class SourceArchiveServiceTest {
     Long secondBuild = remoteBuild(revision, true);
     CountDownLatch entered = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
+    double failureBefore = createdCount("failure");
+    double failureDurationBefore = durationCount("failure");
     archives.archiveStartedHook =
         () -> {
           entered.countDown();
@@ -686,6 +848,8 @@ class SourceArchiveServiceTest {
               SourceArchiveService.Busy.class,
               () -> archives.getOrBuild(builder, secondBuild, "session-a"));
       assertTrue(busy.retryAfterSeconds > 0);
+      assertEquals(1.0, createdCount("failure") - failureBefore);
+      assertEquals(1.0, durationCount("failure") - failureDurationBefore);
       release.countDown();
       first.get(30, TimeUnit.SECONDS);
     } finally {
@@ -856,9 +1020,11 @@ class SourceArchiveServiceTest {
     Long firstBuild = remoteBuild(revision, true);
     Long secondBuild = remoteBuild(revision, true);
     SourceArchiveService.Archive first = archives.getOrBuild(builder, firstBuild, "session-a");
+    double expiredBefore = cleanupCount("expired", "success");
     Thread.sleep(2100);
     archives.getOrBuild(builder, secondBuild, "session-a");
     assertFalse(Files.exists(first.path()), "an expired archive must be swept by a later request");
+    assertEquals(1.0, cleanupCount("expired", "success") - expiredBefore);
   }
 
   @Test
@@ -1115,6 +1281,45 @@ class SourceArchiveServiceTest {
     // With no running build of that id, the next startup reconciliation must remove it.
     archives.reconcile(null);
     assertFalse(Files.exists(archive), "reconciliation retries a previously failed cleanup");
+  }
+
+  private void clearArchiveRoot() throws Exception {
+    try (var stream = Files.list(archives.root())) {
+      for (Path entry : stream.toList()) {
+        deleteTree(entry);
+      }
+    }
+  }
+
+  private double createdCount(String result) {
+    Counter counter =
+        registry.find("cisys.source_archives.created").tag("result", result).counter();
+    return counter == null ? 0 : counter.count();
+  }
+
+  private double cleanupCount(String trigger, String result) {
+    Counter counter =
+        registry
+            .find("cisys.source_archives.cleanup")
+            .tags("trigger", trigger, "result", result)
+            .counter();
+    return counter == null ? 0 : counter.count();
+  }
+
+  private double durationCount(String result) {
+    Timer timer = registry.find("cisys.source_archives.duration").tag("result", result).timer();
+    return timer == null ? 0 : timer.count();
+  }
+
+  private long durationTotal(String result) {
+    Timer timer = registry.find("cisys.source_archives.duration").tag("result", result).timer();
+    return timer == null ? 0 : (long) timer.totalTime(TimeUnit.NANOSECONDS);
+  }
+
+  private Set<String> tagKeys(String name, String... tags) {
+    Meter meter = registry.find(name).tags(tags).meter();
+    assertTrue(meter != null, "missing meter " + name);
+    return meter.getId().getTags().stream().map(tag -> tag.getKey()).collect(Collectors.toSet());
   }
 
   @Test

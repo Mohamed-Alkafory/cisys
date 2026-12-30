@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -54,6 +55,7 @@ public class BuildRunner {
 
   @Inject ProjectCache caches;
   @Inject NotificationService notifications;
+  @Inject BuildMetrics metrics;
 
   @ConfigProperty(name = "cisys.build.log-max-bytes", defaultValue = "1073741824")
   long logMaxBytes;
@@ -310,6 +312,7 @@ public class BuildRunner {
       if (notifications != null) {
         notifications.enqueueBuildFinished(r.id());
       }
+      completedMetric(r.id());
     }
   }
 
@@ -336,6 +339,7 @@ public class BuildRunner {
                   id,
                   Build.Status.QUEUED)
               == 1) {
+            completedMetric(id);
             return true;
           }
           return Build.update(
@@ -360,6 +364,11 @@ public class BuildRunner {
               b.status = Build.Status.CANCELLED;
               b.finishedAt = now;
               b.cancelRequested = true;
+              completedMetric(
+                  b.location,
+                  b.trigger,
+                  b.status,
+                  BuildMetrics.durationBetween(b.startedAt, b.finishedAt));
               cancelled.add(b);
             }
           }
@@ -434,6 +443,48 @@ public class BuildRunner {
   private volatile boolean ready;
   private volatile boolean stopping;
 
+  private void submittedMetric(Build.Location location) {
+    if (metrics != null) {
+      metrics.submittedAfterCommit(location);
+    }
+  }
+
+  private void claimedMetric(
+      Build.Location location, Build.Trigger trigger, Instant requestedAt, Instant startedAt) {
+    if (metrics != null) {
+      metrics.claimedAfterCommit(
+          location,
+          trigger,
+          BuildMetrics.Claim.CLAIMED,
+          BuildMetrics.durationBetween(requestedAt, startedAt));
+    }
+  }
+
+  private void completedMetric(long id) {
+    if (metrics == null) {
+      return;
+    }
+    Object[] row =
+        (Object[])
+            Build.getEntityManager()
+                .createNativeQuery(
+                    "select status, location, trigger, startedat, finishedat"
+                        + " from build where id = ?1")
+                .setParameter(1, id)
+                .getSingleResult();
+    BuildMetrics.completedAfterCommit(metrics, row, 0);
+  }
+
+  private void completedMetric(
+      Build.Location location,
+      Build.Trigger trigger,
+      Build.Status status,
+      Duration executionDuration) {
+    if (metrics != null) {
+      metrics.completedAfterCommit(location, trigger, status, executionDuration);
+    }
+  }
+
   /** Serialize admission and claims in the database, including the capacity check. */
   static void lockQueue() {
     Build.getEntityManager()
@@ -484,6 +535,11 @@ public class BuildRunner {
                 notifications.enqueueBuildFinished(id, NotificationService.SERVER_RESTART);
               }
             }
+            completedMetric(
+                b.location,
+                b.trigger,
+                b.status,
+                BuildMetrics.durationBetween(b.startedAt, b.finishedAt));
           });
     }
     ready = true;
@@ -697,6 +753,7 @@ public class BuildRunner {
             ? Build.Location.LOCAL
             : project.buildLocation;
     b.persist();
+    submittedMetric(b.location);
     return b;
   }
 
@@ -755,6 +812,7 @@ public class BuildRunner {
             b.pullRequestProvider = provider;
             b.location = Build.Location.LOCAL;
             b.persist();
+            submittedMetric(b.location);
             return new Submission(b, true);
           }
           if (Build.count("status", Build.Status.QUEUED) >= queueLimit()) {
@@ -770,6 +828,7 @@ public class BuildRunner {
           revivable.pullRequest = number;
           revivable.pullRequestProvider = provider;
           revivable.location = Build.Location.LOCAL;
+          submittedMetric(revivable.location);
           return new Submission(revivable, true);
         });
   }
@@ -815,14 +874,16 @@ public class BuildRunner {
             }
             // Only a build that is still QUEUED is cancelled; a build that started meanwhile is
             // left alone, and its cursor is not reset.
+            Instant finishedAt = Instant.now();
             if (Build.update(
                     "status = ?1, finishedAt = ?2 where id = ?3 and status = ?4",
                     Build.Status.CANCELLED,
-                    Instant.now(),
+                    finishedAt,
                     b.id,
                     Build.Status.QUEUED)
                 == 1) {
               cancelled++;
+              completedMetric(Build.Location.LOCAL, b.trigger, Build.Status.CANCELLED, null);
               ProjectPullRequest.update(
                   "lastSubmittedRevision = null where projectId = ?1 and lastSubmittedRevision = ?2",
                   projectId,
@@ -864,6 +925,7 @@ public class BuildRunner {
             return null;
           }
           Build.getEntityManager().refresh(b);
+          claimedMetric(b.location, b.trigger, b.requestedAt, b.startedAt);
           return b;
         });
   }
@@ -972,7 +1034,8 @@ public class BuildRunner {
                   runReports(id, workflow, checkout, b.trigger == Build.Trigger.PULL_REQUEST, log),
               (workflow, artifactDir, log) -> collectArtifacts(id, workflow, artifactDir, log),
               (dir, allowlist, log) -> network(dir, allowlist, log),
-              BuildRunner::running);
+              BuildRunner::running,
+              metrics == null ? BuildExecution.PhaseObserver.NOOP : metrics);
       BuildOutcome outcome = new LocalBuildExecutor(runtimeInstance()).execute(job, ctx);
       complete(
           new Completion(

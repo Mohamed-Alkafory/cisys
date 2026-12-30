@@ -38,6 +38,7 @@ public class BuilderLifecycle {
   @Inject BuildOwnership ownership;
   @Inject RemoteEligibility remoteEligibility;
   @Inject NotificationService notifications;
+  @Inject BuildMetrics metrics;
 
   /** Test seams: the same code path the scheduler calls. */
   boolean enabled() {
@@ -105,12 +106,15 @@ public class BuilderLifecycle {
   @SuppressWarnings("unchecked")
   int failIneligibleQueued() {
     final String reason;
+    final BuildMetrics.Termination termination;
     final String sql;
     if (!enabled) {
       reason = RemoteEligibility.DISABLED;
+      termination = BuildMetrics.Termination.INELIGIBLE_DISABLED;
       sql = "select id from build where status = 'QUEUED' and location = 'REMOTE'";
     } else if (!remoteEligibility.allowPrivateProjects()) {
       reason = RemoteEligibility.PRIVATE;
+      termination = BuildMetrics.Termination.INELIGIBLE_PRIVATE;
       sql =
           "select b.id from build b join project p on p.id = b.projectid"
               + " where b.status = 'QUEUED' and b.location = 'REMOTE'"
@@ -125,18 +129,23 @@ public class BuilderLifecycle {
           int failed = 0;
           for (Number number : ids) {
             long id = number.longValue();
-            int changed =
+            List<Object[]> changedRows =
                 em.createNativeQuery(
                         "update build set status = 'FAILED', failurereason = ?1,"
                             + " finishedat = now()"
-                            + " where id = ?2 and status = 'QUEUED' and location = 'REMOTE'")
+                            + " where id = ?2 and status = 'QUEUED' and location = 'REMOTE'"
+                            + " returning id, status, location, trigger, startedat, finishedat")
                     .setParameter(1, reason)
                     .setParameter(2, id)
-                    .executeUpdate();
-            if (changed == 1) {
+                    .getResultList();
+            for (Object[] row : changedRows) {
               failed++;
               WebhookService.enqueue(id);
               notifications.enqueueBuildFinished(id);
+              if (metrics != null) {
+                BuildMetrics.completedAfterCommit(metrics, row, 1);
+                metrics.terminationAfterCommit(termination);
+              }
             }
           }
           return failed;
@@ -165,14 +174,20 @@ public class BuilderLifecycle {
   }
 
   int markOffline() {
-    return Build.getEntityManager()
-        .createNativeQuery(
-            "update builder set status = 'OFFLINE'"
-                + " where status = 'ONLINE'"
-                + " and (sessionheartbeatat is null"
-                + " or sessionheartbeatat < now() - make_interval(secs => ?1))")
-        .setParameter(1, onlineWindowSeconds)
-        .executeUpdate();
+    int changed =
+        Build.getEntityManager()
+            .createNativeQuery(
+                "update builder set status = 'OFFLINE'"
+                    + " where status = 'ONLINE'"
+                    + " and (sessionheartbeatat is null"
+                    + " or sessionheartbeatat < now() - make_interval(secs => ?1))")
+            .setParameter(1, onlineWindowSeconds)
+            .executeUpdate();
+    if (changed > 0 && metrics != null) {
+      metrics.builderStatusTransitionAfterCommit(
+          Builder.Status.ONLINE, Builder.Status.OFFLINE, changed);
+    }
+    return changed;
   }
 
   private boolean remoteRunning() {

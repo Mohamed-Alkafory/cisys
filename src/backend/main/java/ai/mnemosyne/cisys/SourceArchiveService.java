@@ -83,6 +83,7 @@ class SourceArchiveService {
 
   @Inject BuildRunner runner;
   @Inject NotificationService notifications;
+  @Inject BuildMetrics metrics;
 
   @Inject TransactionSynchronizationRegistry transactionSync;
 
@@ -104,6 +105,15 @@ class SourceArchiveService {
 
   /** Test seam: the next cleanup fails as if the filesystem refused the delete. */
   volatile IOException deleteFailure;
+
+  /** Test seam: drops cached archives between tests sharing this singleton service. */
+  void clearCachedArchives() {
+    synchronized (lifecycleLock) {
+      archives.clear();
+      archiveStates.clear();
+    }
+    inProgress.clear();
+  }
 
   /** A ready archive and the manifest the agent checks before extraction. */
   record Archive(
@@ -142,6 +152,7 @@ class SourceArchiveService {
   private static final class ArchiveState {
     int activeLeases;
     boolean retired;
+    BuildMetrics.SourceArchiveTrigger retireTrigger;
   }
 
   /** The build is not this builder's running remote build. */
@@ -340,10 +351,13 @@ class SourceArchiveService {
   }
 
   private Archive buildExclusive(Plan plan, Long buildId) {
+    long creationStartNanos = System.nanoTime();
     if (!slots.tryAcquire()) {
+      recordCreation(false, creationStartNanos);
       throw new Busy(2);
     }
     Path work = null;
+    boolean created = false;
     try {
       work = Files.createTempDirectory(root, WORK_PREFIX + buildId + "-");
       Runnable started = archiveStartedHook;
@@ -358,9 +372,10 @@ class SourceArchiveService {
         previous = archives.put(buildId, archive);
       }
       if (previous != null) {
-        retireDirectory(directoryOf(previous));
+        retireDirectory(directoryOf(previous), null);
       }
       sweepExpired(buildId);
+      created = true;
       return archive;
     } catch (DiskFullException e) {
       failBuild(buildId, "Could not prepare the source archive: no space left on device");
@@ -376,10 +391,22 @@ class SourceArchiveService {
       }
       throw new Failed(e.getMessage());
     } finally {
+      long elapsed = System.nanoTime() - creationStartNanos;
       slots.release();
       if (work != null) {
         deleteTree(work);
       }
+      recordCreationDuration(created, elapsed);
+    }
+  }
+
+  private void recordCreation(boolean success, long startNanos) {
+    recordCreationDuration(success, System.nanoTime() - startNanos);
+  }
+
+  private void recordCreationDuration(boolean success, long elapsedNanos) {
+    if (metrics != null) {
+      metrics.sourceArchiveCreated(success, java.time.Duration.ofNanos(elapsedNanos));
     }
   }
 
@@ -390,7 +417,7 @@ class SourceArchiveService {
     }
     if (removed) {
       // The agent waited too long. Retire the file, fail the build and tell it the archive is gone.
-      retireDirectory(directoryOf(expired));
+      retireDirectory(directoryOf(expired), BuildMetrics.SourceArchiveTrigger.EXPIRED);
       failBuild(buildId, "Source archive expired");
     }
   }
@@ -416,6 +443,7 @@ class SourceArchiveService {
   private void releaseLease(Path directory) {
     Path key = normalize(directory);
     boolean deleteNow = false;
+    BuildMetrics.SourceArchiveTrigger trigger = null;
     synchronized (lifecycleLock) {
       ArchiveState state = archiveStates.get(key);
       if (state == null) {
@@ -426,35 +454,43 @@ class SourceArchiveService {
       }
       if (state.activeLeases == 0 && state.retired) {
         archiveStates.remove(key);
+        trigger = state.retireTrigger;
         deleteNow = true;
       }
     }
     if (deleteNow) {
-      deleteTree(key);
+      deleteTree(key, trigger);
     }
   }
 
   /** Retires a directory immediately, or defers deletion until its last active lease closes. */
-  private void retireDirectory(Path directory) {
+  private void retireDirectory(Path directory, BuildMetrics.SourceArchiveTrigger trigger) {
     if (directory == null) {
       return;
     }
     Path key = normalize(directory);
     boolean deleteNow = false;
+    BuildMetrics.SourceArchiveTrigger deleteTrigger = trigger;
     synchronized (lifecycleLock) {
       archives.entrySet().removeIf(entry -> directoryOf(entry.getValue()).equals(key));
       ArchiveState state = archiveStates.get(key);
       if (state != null && state.activeLeases > 0) {
-        state.retired = true;
+        if (!state.retired) {
+          state.retired = true;
+          state.retireTrigger = trigger;
+        }
         return;
       }
       if (state != null) {
         archiveStates.remove(key);
+        if (state.retireTrigger != null) {
+          deleteTrigger = state.retireTrigger;
+        }
       }
       deleteNow = true;
     }
     if (deleteNow) {
-      deleteTree(key);
+      deleteTree(key, deleteTrigger);
     }
   }
 
@@ -472,13 +508,17 @@ class SourceArchiveService {
    * this process never built the archive itself.
    */
   void delete(Long buildId) {
+    delete(buildId, BuildMetrics.SourceArchiveTrigger.TERMINAL);
+  }
+
+  private void delete(Long buildId, BuildMetrics.SourceArchiveTrigger trigger) {
     if (buildId == null) {
       return;
     }
     synchronized (lifecycleLock) {
       archives.remove(buildId);
     }
-    deleteDirsFor(buildId);
+    deleteDirsFor(buildId, trigger);
   }
 
   /**
@@ -520,18 +560,21 @@ class SourceArchiveService {
     }
   }
 
-  private void deleteDirsFor(long buildId) {
+  private void deleteDirsFor(long buildId, BuildMetrics.SourceArchiveTrigger trigger) {
     if (root == null) {
       return;
     }
     try (var entries = Files.list(root)) {
       for (Path entry : entries.toList()) {
         if (Long.valueOf(buildId).equals(buildIdOf(entry.getFileName().toString()))) {
-          retireDirectory(entry);
+          retireDirectory(entry, trigger);
         }
       }
     } catch (IOException e) {
       LOG.warnf(e, "Could not remove source archive directories for build %s", buildId);
+      if (metrics != null) {
+        metrics.sourceArchiveCleanup(trigger, false);
+      }
     }
   }
 
@@ -565,7 +608,7 @@ class SourceArchiveService {
    * a rolling upgrade an older instance may still be using it, and ownership cannot be proven.
    */
   void reconcile(@Observes StartupEvent event) {
-    sweepLeftovers("startup");
+    sweepLeftovers(BuildMetrics.SourceArchiveTrigger.STARTUP);
   }
 
   /**
@@ -578,13 +621,14 @@ class SourceArchiveService {
       concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
   void sweepOrphans() {
     try {
-      sweepLeftovers("periodic");
+      sweepLeftovers(BuildMetrics.SourceArchiveTrigger.PERIODIC);
     } catch (RuntimeException e) {
       LOG.warn("Could not sweep orphaned source archives; will retry", e);
     }
   }
 
-  private void sweepLeftovers(String when) {
+  private void sweepLeftovers(BuildMetrics.SourceArchiveTrigger trigger) {
+    String when = trigger.name().toLowerCase(java.util.Locale.ROOT);
     if (root == null || !Files.isDirectory(root)) {
       return;
     }
@@ -625,7 +669,7 @@ class SourceArchiveService {
       if (active.contains(id)) {
         continue;
       }
-      retireDirectory(entry);
+      retireDirectory(entry, trigger);
       removed++;
     }
     if (removed > 0) {
@@ -675,7 +719,7 @@ class SourceArchiveService {
       }
     }
     for (Archive archive : expired) {
-      retireDirectory(directoryOf(archive));
+      retireDirectory(directoryOf(archive), BuildMetrics.SourceArchiveTrigger.EXPIRED);
     }
   }
 
@@ -1046,6 +1090,7 @@ class SourceArchiveService {
    * the after-commit archive cleanup, so repeated or concurrent failures produce one notification
    * and one cleanup.
    */
+  @SuppressWarnings("unchecked")
   private void failBuild(Long buildId, String reason) {
     String message =
         reason.length() > BuilderResource.MAX_FAILURE_REASON
@@ -1054,18 +1099,24 @@ class SourceArchiveService {
     try {
       QuarkusTransaction.requiringNew()
           .run(() -> {
-            int changed =
+            List<Object[]> changedRows =
                 Build.getEntityManager()
                     .createNativeQuery(
                         "update build set status = 'FAILED', failurereason = ?1, finishedat = now()"
-                            + " where id = ?2 and status = 'RUNNING' and location = 'REMOTE'")
+                            + " where id = ?2 and status = 'RUNNING' and location = 'REMOTE'"
+                            + " returning id, status, location, trigger, startedat, finishedat")
                     .setParameter(1, message)
                     .setParameter(2, buildId)
-                    .executeUpdate();
-            if (changed == 1) {
+                    .getResultList();
+            if (!changedRows.isEmpty()) {
+              Object[] row = changedRows.get(0);
               WebhookService.enqueue(buildId);
               notifications.enqueueBuildFinished(buildId);
               deleteAfterCommit(buildId);
+              if (metrics != null) {
+                BuildMetrics.completedAfterCommit(metrics, row, 1);
+                metrics.terminationAfterCommit(BuildMetrics.Termination.SOURCE_ARCHIVE);
+              }
             }
           });
     } catch (RuntimeException e) {
@@ -1075,30 +1126,41 @@ class SourceArchiveService {
   }
 
   private void deleteTree(Path path) {
+    deleteTree(path, null);
+  }
+
+  private boolean deleteTree(Path path, BuildMetrics.SourceArchiveTrigger trigger) {
     if (path == null) {
-      return;
+      return true;
     }
+    boolean success = true;
     IOException failure = deleteFailure;
     if (failure != null) {
       deleteFailure = null;
+      success = false;
       LOG.warnf(failure, "Could not remove source archive path %s", path);
-      return;
-    }
-    try {
-      if (Files.isDirectory(path)) {
-        try (var stream = Files.walk(path)) {
-          for (Path p : stream.sorted(Comparator.reverseOrder()).toList()) {
-            Files.deleteIfExists(p);
+    } else {
+      try {
+        if (Files.isDirectory(path)) {
+          try (var stream = Files.walk(path)) {
+            for (Path p : stream.sorted(Comparator.reverseOrder()).toList()) {
+              Files.deleteIfExists(p);
+            }
           }
+        } else {
+          Files.deleteIfExists(path);
         }
-      } else {
-        Files.deleteIfExists(path);
+      } catch (IOException e) {
+        // Best effort; the archive is disposable and startup reconciliation retries. Log so the
+        // failure is observable rather than silently growing the directory.
+        success = false;
+        LOG.warnf(e, "Could not remove source archive path %s", path);
       }
-    } catch (IOException e) {
-      // Best effort; the archive is disposable and startup reconciliation retries. Log so the
-      // failure is observable rather than silently growing the directory.
-      LOG.warnf(e, "Could not remove source archive path %s", path);
     }
+    if (trigger != null && metrics != null) {
+      metrics.sourceArchiveCleanup(trigger, success);
+    }
+    return success;
   }
 
   private static final class DiskFullException extends IOException {

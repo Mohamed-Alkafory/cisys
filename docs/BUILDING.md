@@ -104,6 +104,108 @@ It also serves the monitoring endpoints of the Quarkus health and metrics extens
 
 The management interface has no authentication by default and ignores an `Authorization` header. In a production build it binds to `0.0.0.0` like the main HTTP server, because `quarkus.management.host` is not overridden; do not expose port `9000` to untrusted networks, keep it on an internal network or behind a firewall. Set `quarkus.management.host` or `QUARKUS_MANAGEMENT_HOST` to bind it to another address. See [SECURITY.md](SECURITY.md).
 
+### Application metrics
+
+`/metrics` exposes the Quarkus and Micrometer runtime metrics and the CISys application metrics described below. Registered Micrometer names use dots; the Prometheus exposition converts them to underscores and adds `_total` to counters and `_seconds` to timers and the snapshot-age gauge. Timers expose `_seconds_bucket`, `_seconds_count` and `_seconds_sum`. The tables use the Prometheus names. All labels are bounded and listed below; application metrics contain no project, build, builder, repository or user identifiers.
+
+#### Build lifecycle
+
+| Metric | Type | Labels | Meaning |
+| :----- | :--- | :----- | :------ |
+| `cisys_builds_submitted_total` | Counter | `location` | Builds admitted to the queue, including revived pull-request builds |
+| `cisys_builds_claimed_total` | Counter | `location`, `result` | Builds claimed for execution, including replayed remote deliveries |
+| `cisys_builds_completed_total` | Counter | `location`, `outcome`, `trigger` | Builds that reached a terminal status |
+| `cisys_builds_queue_duration_seconds` | Timer | `location`, `trigger` | Time from `requestedAt` to the first claim (`startedAt`) |
+| `cisys_builds_execution_duration_seconds` | Timer | `location`, `outcome`, `trigger` | Time from `startedAt` to `finishedAt` at a terminal status |
+| `cisys_builds_terminations_total` | Counter | `reason` | Remote builds ended by a server-side lifecycle event |
+| `cisys_builds_queued` | Gauge | `location` | Current `QUEUED` builds in the database snapshot |
+| `cisys_builds_running` | Gauge | `location` | Current `RUNNING` builds in the database snapshot |
+
+* `location` is `local` or `remote` (`other` for a missing value). `trigger` is `manual`, `poll`, `pull_request` or `other`; `SCHEDULE` and a missing trigger both map to `other`. `outcome` is the lowercased terminal status: `passed`, `failed` or `cancelled`. `result` on claims is `claimed` or `replayed`.
+* Database transitions are recorded only after the transaction commits. Rolled-back work is not counted, and retries count only the committed transition.
+* `submitted` counts each new queued build and each revival of a pull-request build row. A pull-request poll that finds an existing usable build for the same revision returns it without incrementing. When a previously poller-cancelled, never-started pull-request row is revived, it is counted again as submitted and its `requestedAt` resets to the revival time.
+* `claimed` counts the first local or remote claim with `result="claimed"`. It records `queue.duration` when both timestamps exist. A remote redelivery of an already claimed job counts again with `location="remote"` and `result="replayed"`, but records no queue-duration sample.
+* `completed` counts every transition to `PASSED`, `FAILED` or `CANCELLED`, including cancellation of a queued build and server-side failures of remote builds. The execution timer is recorded only when `startedAt` and `finishedAt` exist; queued cancellations therefore have no execution sample. Local execution runs from `startedAt` to `finishedAt`. A remote build's `startedAt` is set at claim time, so its execution duration includes source-archive download/transfer time as well as remote execution.
+* `terminations` is paired with `completed` and counts server-side endings of remote builds by `reason`: `lease_expired`, `deadline_exceeded`, `builder_restarted`, `builder_revoked`, `ineligible_disabled`, `ineligible_private` or `source_archive` (a missing reason maps to `other`). These cover lease/deadline reaping, builder session takeover or restart reconciliation, revoking a builder, failing a queued remote build that can no longer run, and failing a build whose source archive could not be created.
+* Queue-duration buckets: `1s, 5s, 10s, 30s, 1m, 2m, 5m, 10m, 30m, 1h`. Execution-duration buckets: `10s, 30s, 1m, 2m, 5m, 10m, 30m, 1h, 2h, 6h`.
+
+#### Remote builders
+
+| Metric | Type | Labels | Meaning |
+| :----- | :--- | :----- | :------ |
+| `cisys_builders_status` | Gauge | `status` | Current remote builders by status |
+| `cisys_builders_slots` | Gauge | `state` | Remote builder slots by state |
+| `cisys_builders_heartbeat_overdue` | Gauge | | Online builders whose session heartbeat is missing or overdue |
+| `cisys_builders_heartbeats_total` | Counter | | Accepted, committed builder heartbeat requests |
+| `cisys_builders_events_total` | Counter | `event` | Committed builder lifecycle actions |
+| `cisys_builders_status_transitions_total` | Counter | `from`, `to` | Committed builder status changes |
+| `cisys_metrics_snapshot_age_seconds` | Gauge | | Seconds since the last successful database gauge refresh |
+| `cisys_metrics_refresh_failures_total` | Counter | | Gauge refreshes that failed and kept the previous snapshot |
+
+* `status` has fixed series for `pending`, `online`, `offline`, `draining` and `revoked`, starting at zero. `state` has fixed series for `capacity`, `available` and `claimed`. `capacity` sums `slots` for `ONLINE`, `OFFLINE` and `DRAINING` builders. `available` sums `max(slots - running remote builds owned by the builder, 0)` over `ONLINE` builders. `claimed` is the snapshot count of `RUNNING` remote builds.
+* `heartbeat.overdue` counts `ONLINE` builders whose `sessionHeartbeatAt` is null or older than `cisys.builders.online-window-seconds` (default 45 seconds), using database time.
+* `event` values are `enrolled`, `drained`, `revoked`, `deleted`, `released` and `takeover`. `from` and `to` are `pending`, `online`, `offline`, `draining` or `revoked`; same-status no-ops are not counted, and the presence sweep increments the batch count when it marks builders offline. Missing enum values map to `other` where the code provides that fallback.
+* Database-backed gauges refresh at startup and every `METRICS_REFRESH_EVERY` (default `15s`, `cisys.metrics.refresh-every`). A Prometheus scrape reads the in-memory snapshot and does not query the database. A failed refresh logs a warning, increments `cisys_metrics_refresh_failures_total` and leaves the previous gauge values in place; `cisys_metrics_snapshot_age_seconds` shows how stale that snapshot is.
+* These database gauges describe cluster-wide state and are therefore identical on every backend instance. Do not sum them across instances for cluster totals; aggregate with `max`/`min`/`avg` or combine per-label maxima instead. Event counters and timers are per-process and reset when an instance restarts, so `rate()` and `sum()` across instances are appropriate for them.
+
+#### Source archives and transfers
+
+| Metric | Type | Labels | Meaning |
+| :----- | :--- | :----- | :------ |
+| `cisys_source_archives_total` | Counter | `result` | Source-archive creation attempts by result |
+| `cisys_source_archives_duration_seconds` | Timer | `result` | Time for a source-archive creation attempt, including creation-slot acquisition |
+| `cisys_source_archives_cleanup_total` | Counter | `trigger`, `result` | Triggered source-archive directory cleanup attempts by result |
+| `cisys_builds_transfers_total` | Counter | `kind`, `result`, `reason` | Log and artifact transfers from remote builders |
+| `cisys_builds_transfer_bytes_total` | Counter | `kind` | Accepted log and artifact bytes from remote builders |
+
+* The creation counter is registered as `cisys.source_archives.created`; Micrometer's Prometheus naming strips the reserved `.created` suffix and adds `_total`, so it is exported as `cisys_source_archives_total`.
+* Source-archive creation metrics are recorded for each creation attempt, with `result` `success` or `failure`, including failure to acquire a creation slot and archive creation failures. Cache hits reuse an existing unexpired archive and record neither creation metric. The duration runs from before creation-slot acquisition through the attempt, including temporary-work cleanup. Buckets: `100ms, 500ms, 1s, 5s, 10s, 30s, 1m, 2m, 5m, 10m`.
+* `source_archives.cleanup` counts each triggered directory deletion attempt (and a failed directory listing during terminal/expired deletion), not builds. `trigger` is `terminal` (build completion/terminal cleanup), `expired` (expired cached archive), `startup` (startup reconciliation) or `periodic` (scheduled orphan sweep). `result` is `success` or `failure`; failed cleanup is retried by the periodic sweep. Temporary work directories and replaced archives that are deleted without a trigger are not counted, and active or unrecognized directories preserved by reconciliation are not deletion attempts.
+* Transfer metrics count only authenticated builder requests handled by the log-chunk and artifact upload endpoints; authentication failures and other protocol endpoints are excluded. `kind` is `log` or `artifact`. `result` is `accepted`, `rejected` or `failed`.
+* Accepted transfers have `reason="other"` and increment `transfer.bytes` by the bytes actually accepted/stored (appended log-chunk bytes or stored artifact bytes after local limits), never by an untrusted declared length. Failed transfers also use `reason="other"` and add no bytes. Rejected reasons are `too_large`, `checksum`, `gap`, `rate_limited`, `not_owner` and `other`: the first four apply to log chunks (oversized chunk or log limit, checksum mismatch, out-of-order offset, upload rate limit); `not_owner` covers a missing/non-running build or wrong builder session, and `other` covers malformed requests or other invalid state such as an already stored artifact. An artifact upload failure does not change the build result.
+
+#### Local execution phases
+
+`cisys_builds_phase_duration_seconds` is a timer with labels `phase` and `result` (`success` or `failure`). It records backend-local build execution only; remote agents use a no-op observer, so remote builds do not emit phase samples on the backend.
+
+| Phase | Boundary and result classification | Histogram bucket boundaries |
+| :---- | :------------------------------- | :-------------------------- |
+| `workspace.prepare` | From token resolution and temporary checkout/context creation through materializing the checkout; success after materialization | `100ms, 500ms, 1s, 5s, 10s, 30s, 1m, 2m, 5m, 10m` |
+| `cache.restore` | Emitted only when the project cache is enabled; copies the cache into the build context; success after the copy | `100ms, 500ms, 1s, 5s, 10s, 30s, 1m, 2m` |
+| `image.build` | From starting the network proxy and preparing/tagging the base image through streaming the image build(s) and checking the result; success only on exit 0 with no log-capture error, no cancellation and no timeout | `1s, 5s, 10s, 30s, 1m, 2m, 5m, 10m, 30m` |
+| `cache.save` | Emitted only after an exit-0 image build with caching enabled, not a pull-request build and not cancelled; saves the cache; failure on exception or cancellation | `100ms, 500ms, 1s, 5s, 10s, 30s, 1m, 5m` |
+| `artifacts.collect` | Emitted for a Podman build with workflow artifacts, not cancelled and not timed out; collects artifacts; failure on exception or cancellation | `100ms, 500ms, 1s, 5s, 10s, 30s, 1m, 2m` |
+| `reports.run` | Emitted for a non-cancelled build after the image/artifact stages; runs reports; failure on exception or cancellation | `100ms, 500ms, 1s, 5s, 10s, 30s, 1m, 5m` |
+| `cleanup` | Always entered in the finally block; covers cancellation confirmation, image/base/step-image removal, proxy shutdown, workspace deletion and log closing; success when the block completes, failure only if an unexpected error escapes | `10ms, 50ms, 100ms, 500ms, 1s, 5s, 10s, 30s, 1m, 2m` |
+
+* Each entered phase emits one sample when its timer closes, including failures. Skipped phases emit nothing. `success` means the phase completed normally and met its success condition; thrown exceptions, cancellation, nonzero image-build exit, timeout and log-capture errors are failures.
+* `image.build` covers both container engines in one timer. With Podman it is the single Podman build (base-image tag, optional proxy, build command, log streaming, digest lookup). With Docker it covers the two sequential legacy builds—tools/dependencies first with network, then workflow steps with `--network=none`—and a failure in the first still produces one failed sample without running the second.
+* `container.run` exists only as an internal enum value and is never emitted as a phase.
+
+#### Example queries
+
+```promql
+# Current cluster state from database gauges: do not sum across instances.
+max by (location) (cisys_builds_queued)
+max by (location) (cisys_builds_running)
+
+# Completed builds per second; event counters are per-process.
+sum by (location, outcome) (rate(cisys_builds_completed_total[5m]))
+
+# 95th percentile queue wait across instances; event timers are per-process.
+histogram_quantile(0.95,
+  sum by (le, location) (rate(cisys_builds_queue_duration_seconds_bucket[5m])))
+
+# Gauge freshness and refresh errors.
+max(cisys_metrics_snapshot_age_seconds)
+sum(rate(cisys_metrics_refresh_failures_total[5m]))
+
+# Available remote slots (database gauge); total builders uses per-status maxima,
+# not a plain sum, so duplicate cluster snapshots do not multiply counts.
+max(cisys_builders_slots{state="available"})
+sum(max by (status) (cisys_builders_status))
+```
+
 ### Frontend
 
 In a second terminal:
@@ -139,6 +241,7 @@ If you prefer not to use Compose, run PostgreSQL and Keycloak yourself and point
 | `KEYCLOAK_ADMIN_CLIENT_ID` | `cisys-backend` | Keycloak service account used to sign users out |
 | `KEYCLOAK_ADMIN_CLIENT_SECRET` | `cisys` | Secret of that service account |
 | `STATS_CACHE_SECONDS` | `30` | How long the public front-page statistics are cached on the server |
+| `METRICS_REFRESH_EVERY` | `15s` | How often database-backed application metric gauges refresh |
 | `PUBLIC_LOG_MAX_BYTES` | `2097152` | Maximum log bytes returned to an anonymous request |
 | `PUBLIC_RATE_LIMIT_REQUESTS` | `120` | Anonymous requests per client per window; `0` disables the limiter |
 | `PUBLIC_RATE_LIMIT_WINDOW_SECONDS` | `60` | Length of the anonymous rate-limit window |

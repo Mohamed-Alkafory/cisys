@@ -10,6 +10,7 @@ package ai.mnemosyne.cisys;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -55,22 +56,31 @@ final class LocalBuildExecutor {
     try {
       log = ctx.logs().open(id);
       BuildPolicy policy = ctx.policy();
-      // Resolved on the build thread before the checkout directory exists, as before the
-      // extraction: a missing or undecryptable credential fails this build without a temp tree.
-      String token = job.token().get();
-      dir = Files.createTempDirectory(checkoutRoot, "cisys-");
-      // The image copies this checkout, so what it gets is what was measured against the limits.
-      Path context = Files.createDirectory(dir.resolve("context"));
-      Path workspace = context.resolve(Workflow.WORKSPACE);
-      revision =
-          ctx.workspace().materialize(workspace, token, () -> ctx.cancellation().isCancelled());
+      Path context;
+      Path workspace;
+      try (PhaseTimer phase = phase(ctx, BuildExecution.Phase.WORKSPACE_PREPARE)) {
+        // Resolved on the build thread before the checkout directory exists, as before the
+        // extraction: a missing or undecryptable credential fails this build without a temp tree.
+        String token = job.token().get();
+        dir = Files.createTempDirectory(checkoutRoot, "cisys-");
+        // The image copies this checkout, so what it gets is what was measured against the
+        // limits.
+        context = Files.createDirectory(dir.resolve("context"));
+        workspace = context.resolve(Workflow.WORKSPACE);
+        revision =
+            ctx.workspace().materialize(workspace, token, () -> ctx.cancellation().isCancelled());
+        phase.success();
+      }
       // Read when the build starts, like the limits. A pull request build reads the cache but never
       // saves it, so code from a pull request cannot change what later builds start from. Holds the
       // project's name when its cache is on, else null.
       String cache = ctx.cache() == null ? null : ctx.cache().name();
       if (cache != null) {
-        ctx.cache().copyIn(context.resolve(Workflow.CACHE));
-        log.line("Cache: $HOME/.cisys/" + cache);
+        try (PhaseTimer phase = phase(ctx, BuildExecution.Phase.CACHE_RESTORE)) {
+          ctx.cache().copyIn(context.resolve(Workflow.CACHE));
+          log.line("Cache: $HOME/.cisys/" + cache);
+          phase.success();
+        }
       }
       // Shown while the build runs, not only once it finishes.
       ctx.progress().revision(revision);
@@ -142,150 +152,172 @@ final class LocalBuildExecutor {
               + " ("
               + from.id().substring(0, 12)
               + ")");
-      proxy = ctx.network().start(dir, allowlist, log::line);
       // Read when the build starts, so a changed setting applies to the next build.
       int timeoutSeconds = policy.timeoutMinutes() * 60;
       long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
       BuildRuntime.Streamed result;
       long outputBytes;
       Path artifactDir = null;
-      if (podman) {
-        runtime.requireSupportedPodman();
-        Path file = Files.writeString(dir.resolve("Dockerfile"), containerfile);
-        baseTag = BuildRuntime.baseTag(id);
-        runtime.tag(from.id(), baseTag);
-        List<String> build = runtime.buildCommand(file, name, limits(policy), id, job.builderId());
-        if (runtime.systemdCgroups()) {
-          slice = BuildRuntime.slice(id);
-          build.add("--cgroup-parent=" + slice);
-        }
-        if (workflow.hasArtifacts()) {
-          artifactDir = artifactDirectory(dir);
-          build.add("--volume=" + artifactDir + ":" + Workflow.ARTIFACT_DIR + ":rw,Z");
-        }
-        if (proxy != null) {
-          build.add("--volume=" + proxy.directory() + ":" + Workflow.PROXY_DIR + ":ro,Z");
-          // SELinux does not let a container connect to a socket that a host process serves, and
-          // has no boolean for it. Builds with network therefore run without SELinux labels; they
-          // stay rootless, without privileges and without network of their own.
-          build.add("--security-opt=label=disable");
-        }
-        // The values travel in podman's environment, never on its command line.
-        Map<String, String> secretEnvironment = new HashMap<>();
-        for (Map.Entry<String, String> secret : secretValues.entrySet()) {
-          String variable = BuildRunner.SECRET_ENVIRONMENT + secret.getKey();
-          secretEnvironment.put(variable, secret.getValue());
-          build.add("--secret=id=" + secret.getKey() + ",env=" + variable);
-        }
-        build.add(context.toString());
-        header(log, "Dockerfile", containerfile, build);
-        if (ctx.cancellation().isCancelled()) {
-          throw new CancellationException();
-        }
-        result =
-            BuildRuntime.stream(
-                build,
-                timeoutSeconds,
-                log,
-                policy.logMaxBytes(),
-                ctx.cancellation()::start,
-                secretEnvironment);
-        outputBytes = result.totalBytes();
-      } else {
-        // The Docker legacy builder enforces the resource flags, but it has no per-RUN network
-        // flag. Tools and dependencies are installed first with network, then the steps build
-        // from that image with network off. BuildKit ignores the resource flags.
-        Path prepareFile =
-            Files.writeString(
-                dir.resolve("Dockerfile.prepare"),
-                workflow.prepareContainerfile(from.id(), !allowlist.isEmpty()));
-        List<String> prepareBuild =
-            runtime.buildCommand(prepareFile, prepare, limits(policy), id, job.builderId());
-        prepareBuild.add(context.toString());
-        header(log, "Dockerfile.prepare", Files.readString(prepareFile), prepareBuild);
-        if (ctx.cancellation().isCancelled()) {
-          throw new CancellationException();
-        }
-        prepareImages = new BuildRuntime.StepImages(log);
-        BuildRuntime.Streamed prepared =
-            BuildRuntime.stream(
-                prepareBuild,
-                BuildRuntime.remainingSeconds(deadline),
-                prepareImages,
-                policy.logMaxBytes(),
-                ctx.cancellation()::start,
-                BuildRuntime.LEGACY_BUILDER);
-        if (prepared.readerError() != null) {
-          captureError = prepared.readerError();
-        }
-        outputBytes = prepared.totalBytes();
-        if (prepared.timeout() || prepared.code() != 0) {
-          result = prepared;
-        } else {
-          Path file =
-              Files.writeString(
-                  dir.resolve("Dockerfile"),
-                  workflow.stepsContainerfile(prepare, !allowlist.isEmpty(), cache));
+      try (PhaseTimer phase = phase(ctx, BuildExecution.Phase.IMAGE_BUILD)) {
+        proxy = ctx.network().start(dir, allowlist, log::line);
+        if (podman) {
+          runtime.requireSupportedPodman();
+          Path file = Files.writeString(dir.resolve("Dockerfile"), containerfile);
+          baseTag = BuildRuntime.baseTag(id);
+          runtime.tag(from.id(), baseTag);
           List<String> build =
               runtime.buildCommand(file, name, limits(policy), id, job.builderId());
-          build.add("--network=none");
+          if (runtime.systemdCgroups()) {
+            slice = BuildRuntime.slice(id);
+            build.add("--cgroup-parent=" + slice);
+          }
+          if (workflow.hasArtifacts()) {
+            artifactDir = artifactDirectory(dir);
+            build.add("--volume=" + artifactDir + ":" + Workflow.ARTIFACT_DIR + ":rw,Z");
+          }
+          if (proxy != null) {
+            build.add("--volume=" + proxy.directory() + ":" + Workflow.PROXY_DIR + ":ro,Z");
+            // SELinux does not let a container connect to a socket that a host process serves, and
+            // has no boolean for it. Builds with network therefore run without SELinux labels; they
+            // stay rootless, without privileges and without network of their own.
+            build.add("--security-opt=label=disable");
+          }
+          // The values travel in podman's environment, never on its command line.
+          Map<String, String> secretEnvironment = new HashMap<>();
+          for (Map.Entry<String, String> secret : secretValues.entrySet()) {
+            String variable = BuildRunner.SECRET_ENVIRONMENT + secret.getKey();
+            secretEnvironment.put(variable, secret.getValue());
+            build.add("--secret=id=" + secret.getKey() + ",env=" + variable);
+          }
           build.add(context.toString());
-          header(log, "Dockerfile", Files.readString(file), build);
+          header(log, "Dockerfile", containerfile, build);
           if (ctx.cancellation().isCancelled()) {
             throw new CancellationException();
           }
-          stepImages = new BuildRuntime.StepImages(log);
           result =
               BuildRuntime.stream(
                   build,
+                  timeoutSeconds,
+                  log,
+                  policy.logMaxBytes(),
+                  ctx.cancellation()::start,
+                  secretEnvironment);
+          outputBytes = result.totalBytes();
+        } else {
+          // The Docker legacy builder enforces the resource flags, but it has no per-RUN network
+          // flag. Tools and dependencies are installed first with network, then the steps build
+          // from that image with network off. BuildKit ignores the resource flags.
+          Path prepareFile =
+              Files.writeString(
+                  dir.resolve("Dockerfile.prepare"),
+                  workflow.prepareContainerfile(from.id(), !allowlist.isEmpty()));
+          List<String> prepareBuild =
+              runtime.buildCommand(prepareFile, prepare, limits(policy), id, job.builderId());
+          prepareBuild.add(context.toString());
+          header(log, "Dockerfile.prepare", Files.readString(prepareFile), prepareBuild);
+          if (ctx.cancellation().isCancelled()) {
+            throw new CancellationException();
+          }
+          prepareImages = new BuildRuntime.StepImages(log);
+          BuildRuntime.Streamed prepared =
+              BuildRuntime.stream(
+                  prepareBuild,
                   BuildRuntime.remainingSeconds(deadline),
-                  stepImages,
-                  BuildRuntime.remainingLogBytes(policy.logMaxBytes(), prepared),
+                  prepareImages,
+                  policy.logMaxBytes(),
                   ctx.cancellation()::start,
                   BuildRuntime.LEGACY_BUILDER);
-          outputBytes += result.totalBytes();
+          if (prepared.readerError() != null) {
+            captureError = prepared.readerError();
+          }
+          outputBytes = prepared.totalBytes();
+          if (prepared.timeout() || prepared.code() != 0) {
+            result = prepared;
+          } else {
+            Path file =
+                Files.writeString(
+                    dir.resolve("Dockerfile"),
+                    workflow.stepsContainerfile(prepare, !allowlist.isEmpty(), cache));
+            List<String> build =
+                runtime.buildCommand(file, name, limits(policy), id, job.builderId());
+            build.add("--network=none");
+            build.add(context.toString());
+            header(log, "Dockerfile", Files.readString(file), build);
+            if (ctx.cancellation().isCancelled()) {
+              throw new CancellationException();
+            }
+            stepImages = new BuildRuntime.StepImages(log);
+            result =
+                BuildRuntime.stream(
+                    build,
+                    BuildRuntime.remainingSeconds(deadline),
+                    stepImages,
+                    BuildRuntime.remainingLogBytes(policy.logMaxBytes(), prepared),
+                    ctx.cancellation()::start,
+                    BuildRuntime.LEGACY_BUILDER);
+            outputBytes += result.totalBytes();
+          }
+        }
+        log.endOutput();
+        if (result.readerError() != null) {
+          captureError = result.readerError();
+        }
+        if (outputBytes > policy.logMaxBytes()) {
+          truncated = true;
+          log.line(
+              "[output truncated after "
+                  + policy.logMaxBytes()
+                  + " bytes; "
+                  + (outputBytes - policy.logMaxBytes())
+                  + " further bytes discarded]");
+        }
+        digest = runtime.digest(from.id());
+        if (ctx.cancellation().isCancelled()) {
+          throw new CancellationException();
+        }
+        if (result.timeout()) {
+          log.line(
+              "Build timed out after "
+                  + policy.timeoutMinutes()
+                  + (policy.timeoutMinutes() == 1 ? " minute" : " minutes")
+                  + "; an admin can change the timeout under Settings > Builds");
+        } else {
+          // The image build stops at the first failing RUN and exits with its exit code.
+          exit = result.code();
+          status = exit == 0 ? "PASSED" : "FAILED";
+          if (exit == 0 && captureError == null && !ctx.cancellation().isCancelled()) {
+            phase.success();
+          }
         }
       }
-      log.endOutput();
-      if (result.readerError() != null) {
-        captureError = result.readerError();
-      }
-      if (outputBytes > policy.logMaxBytes()) {
-        truncated = true;
-        log.line(
-            "[output truncated after "
-                + policy.logMaxBytes()
-                + " bytes; "
-                + (outputBytes - policy.logMaxBytes())
-                + " further bytes discarded]");
-      }
-      digest = runtime.digest(from.id());
-      if (ctx.cancellation().isCancelled()) {
-        throw new CancellationException();
-      }
-      if (result.timeout()) {
-        log.line(
-            "Build timed out after "
-                + policy.timeoutMinutes()
-                + (policy.timeoutMinutes() == 1 ? " minute" : " minutes")
-                + "; an admin can change the timeout under Settings > Builds");
-      } else {
-        // The image build stops at the first failing RUN and exits with its exit code.
-        exit = result.code();
-        status = exit == 0 ? "PASSED" : "FAILED";
-        if (exit == 0
-            && cache != null
-            && !job.requireLocalMirror()
-            && !ctx.cancellation().isCancelled()) {
+      if (exit != null
+          && exit == 0
+          && cache != null
+          && !job.requireLocalMirror()
+          && !ctx.cancellation().isCancelled()) {
+        try (PhaseTimer phase = phase(ctx, BuildExecution.Phase.CACHE_SAVE)) {
           ctx.cache().save(name, dir, log::line);
+          if (!ctx.cancellation().isCancelled()) {
+            phase.success();
+          }
         }
       }
       // A timed-out build was killed, possibly while it wrote the archive.
       if (!ctx.cancellation().isCancelled() && !result.timeout() && artifactDir != null) {
-        ctx.artifacts().collect(workflow, artifactDir, log::line);
+        try (PhaseTimer phase = phase(ctx, BuildExecution.Phase.ARTIFACTS_COLLECT)) {
+          ctx.artifacts().collect(workflow, artifactDir, log::line);
+          if (!ctx.cancellation().isCancelled()) {
+            phase.success();
+          }
+        }
       }
       if (!ctx.cancellation().isCancelled()) {
-        ctx.reports().run(workflow, workspace, log::line);
+        try (PhaseTimer phase = phase(ctx, BuildExecution.Phase.REPORTS_RUN)) {
+          ctx.reports().run(workflow, workspace, log::line);
+          if (!ctx.cancellation().isCancelled()) {
+            phase.success();
+          }
+        }
       }
     } catch (Exception e) {
       // A failure caused by the cancellation is not reported as one.
@@ -317,85 +349,122 @@ final class LocalBuildExecutor {
       // A shutdown interrupts the build; the cleanup and the result must still run, so clear the
       // flag until done.
       boolean interrupted = Thread.interrupted();
-      Process buildProcess = ctx.cancellation().process();
-      ctx.cancellation().detach();
-      // The request can arrive after the last dispatcher poll; persistCompletion also honours one
-      // that arrives after this read.
-      boolean cancelled = ctx.cancellation().confirmCancelled();
-      if (cancelled) {
-        status = "CANCELLED";
-        exit = null;
-        if (log != null) {
-          log.line("Build cancelled");
+      try (PhaseTimer phase = phase(ctx, BuildExecution.Phase.CLEANUP)) {
+        Process buildProcess = ctx.cancellation().process();
+        ctx.cancellation().detach();
+        // The request can arrive after the last dispatcher poll; persistCompletion also honours one
+        // that arrives after this read.
+        boolean cancelled = ctx.cancellation().confirmCancelled();
+        if (cancelled) {
+          status = "CANCELLED";
+          exit = null;
+          if (log != null) {
+            log.line("Build cancelled");
+          }
         }
-      }
-      if (baseTag != null) {
-        runtime.removeBase(baseTag, slice, buildProcess);
-      }
-      // The image only exists to run the workflow.
-      try {
-        BuildRuntime.command(List.of(runtime.runtime, "rmi", "-f", name), 60, 4096);
-      } catch (Exception ignored) {
-      }
-      // Docker builds prepare tools and dependencies in an intermediate image.
-      if (!runtime.podman()) {
+        if (baseTag != null) {
+          runtime.removeBase(baseTag, slice, buildProcess);
+        }
+        // The image only exists to run the workflow.
         try {
-          BuildRuntime.command(List.of(runtime.runtime, "rmi", "-f", prepare), 60, 4096);
+          BuildRuntime.command(List.of(runtime.runtime, "rmi", "-f", name), 60, 4096);
         } catch (Exception ignored) {
         }
-        runtime.removeStepImage(stepImages);
-        runtime.removeStepImage(prepareImages);
-      }
-      if (proxy != null) {
-        try {
-          proxy.close();
-        } catch (Exception e) {
-          LOG.log(System.Logger.Level.ERROR, "Could not stop the network proxy of build " + id, e);
+        // Docker builds prepare tools and dependencies in an intermediate image.
+        if (!runtime.podman()) {
+          try {
+            BuildRuntime.command(List.of(runtime.runtime, "rmi", "-f", prepare), 60, 4096);
+          } catch (Exception ignored) {
+          }
+          runtime.removeStepImage(stepImages);
+          runtime.removeStepImage(prepareImages);
         }
-      }
-      if (dir != null) {
-        try {
-          BuildRuntime.delete(dir);
-        } catch (Exception e) {
-          // Directories a step made in the artifact mount belong to a user of Podman's namespace.
-          if (runtime.podman()) {
-            try {
-              BuildRuntime.command(
-                  List.of(runtime.runtime, "unshare", "rm", "-rf", dir.toString()), 60, 4096);
-            } catch (Exception ignored) {
+        if (proxy != null) {
+          try {
+            proxy.close();
+          } catch (Exception e) {
+            LOG.log(
+                System.Logger.Level.ERROR, "Could not stop the network proxy of build " + id, e);
+          }
+        }
+        if (dir != null) {
+          try {
+            BuildRuntime.delete(dir);
+          } catch (Exception e) {
+            // Directories a step made in the artifact mount belong to a user of Podman's namespace.
+            if (runtime.podman()) {
+              try {
+                BuildRuntime.command(
+                    List.of(runtime.runtime, "unshare", "rm", "-rf", dir.toString()), 60, 4096);
+              } catch (Exception ignored) {
+              }
             }
           }
         }
-      }
-      // A log failure must not stop the status update.
-      try {
-        if (log != null && ctx.available().getAsBoolean()) {
-          if (captureError == null) {
-            captureError = log.failure();
+        // A log failure must not stop the status update.
+        try {
+          if (log != null && ctx.available().getAsBoolean()) {
+            if (captureError == null) {
+              captureError = log.failure();
+            }
+            if (captureError != null) {
+              log.line("[log capture failed: " + captureError.getClass().getSimpleName() + "]");
+            }
+            log.close();
+            if (captureError == null) {
+              captureError = log.failure();
+            }
           }
-          if (captureError != null) {
-            log.line("[log capture failed: " + captureError.getClass().getSimpleName() + "]");
-          }
-          log.close();
+        } catch (Throwable t) {
           if (captureError == null) {
-            captureError = log.failure();
+            captureError = t;
           }
         }
-      } catch (Throwable t) {
-        if (captureError == null) {
-          captureError = t;
+        if (captureError != null) {
+          truncated = true;
+          LOG.log(System.Logger.Level.ERROR, "Log capture failed for build " + id, captureError);
         }
-      }
-      if (captureError != null) {
-        truncated = true;
-        LOG.log(System.Logger.Level.ERROR, "Log capture failed for build " + id, captureError);
-      }
-      if (interrupted) {
-        Thread.currentThread().interrupt();
+        phase.success();
+      } finally {
+        if (interrupted) {
+          Thread.currentThread().interrupt();
+        }
       }
     }
     return new BuildOutcome(
         BuildOutcome.Status.valueOf(status), revision, exit, digest, truncated, Instant.now());
+  }
+
+  private static PhaseTimer phase(BuildExecution ctx, BuildExecution.Phase phase) {
+    BuildExecution.PhaseObserver observer = ctx.phases();
+    return new PhaseTimer(observer == null ? BuildExecution.PhaseObserver.NOOP : observer, phase);
+  }
+
+  /** Times one observable phase; a failing observer never escapes into build execution. */
+  private static final class PhaseTimer implements AutoCloseable {
+    private final BuildExecution.PhaseObserver observer;
+    private final BuildExecution.Phase phase;
+    private final long start = System.nanoTime();
+    private boolean success;
+
+    PhaseTimer(BuildExecution.PhaseObserver observer, BuildExecution.Phase phase) {
+      this.observer = observer;
+      this.phase = phase;
+    }
+
+    void success() {
+      success = true;
+    }
+
+    @Override
+    public void close() {
+      long elapsed = Math.max(0L, System.nanoTime() - start);
+      try {
+        observer.record(phase, success, Duration.ofNanos(elapsed));
+      } catch (RuntimeException e) {
+        LOG.log(System.Logger.Level.WARNING, "Could not observe build phase " + phase.label(), e);
+      }
+    }
   }
 
   private static int[] limits(BuildPolicy policy) {

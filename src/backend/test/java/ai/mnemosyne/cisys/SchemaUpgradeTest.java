@@ -65,6 +65,9 @@ class SchemaUpgradeTest {
         assertFalse(
             columnExists(upgraded, "project", "teamid"),
             "upstream/main must not have project.teamid; the fixture would be wrong");
+        assertFalse(
+            indexExists(upgraded, "build_running_location"),
+            "upstream/main must not have the running-location index; the fixture would be wrong");
         run(upgraded, CURRENT_SCHEMA);
       }
       try (Connection upgraded = connectTo(database)) {
@@ -85,6 +88,9 @@ class SchemaUpgradeTest {
         assertTrue(
             columnExists(upgraded, "notificationdelivery", "commentid"),
             "the upgrade adds notificationdelivery.commentid");
+        assertTrue(
+            indexExists(upgraded, "build_running_location"),
+            "the upgrade adds the running-location index");
 
         // A second run is what every later deployment does; it must change nothing.
         run(upgraded, CURRENT_SCHEMA);
@@ -106,6 +112,9 @@ class SchemaUpgradeTest {
         assertTrue(
             columnExists(upgraded, "notificationdelivery", "commentid"),
             "notificationdelivery.commentid survives a second run");
+        assertTrue(
+            indexExists(upgraded, "build_running_location"),
+            "the running-location index survives a second run");
       }
     } finally {
       try (Connection server = connectTo("postgres");
@@ -136,6 +145,17 @@ class SchemaUpgradeTest {
   private static boolean columnExists(Connection connection, String table, String column)
       throws SQLException {
     return columnCount(connection, table, column) == 1;
+  }
+
+  private static boolean indexExists(Connection connection, String name) throws SQLException {
+    String sql = "select count(*) from pg_indexes where schemaname = 'public' and indexname = ?";
+    try (var statement = connection.prepareStatement(sql)) {
+      statement.setString(1, name);
+      try (ResultSet rows = statement.executeQuery()) {
+        rows.next();
+        return rows.getInt(1) == 1;
+      }
+    }
   }
 
   private static boolean tableExists(Connection connection, String table) throws SQLException {

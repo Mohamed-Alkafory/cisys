@@ -60,6 +60,7 @@ public class BuilderResource {
   @Inject BuilderLogUploads logUploads;
   @Inject BuildArtifacts artifacts;
   @Inject BuildRunner runner;
+  @Inject BuildMetrics metrics;
   @Inject BuilderRequestContext builderContext;
   @Inject AuditService audit;
   @Context HttpServerRequest http;
@@ -379,8 +380,15 @@ public class BuilderResource {
   @Path("/builds/{id}/log")
   @Consumes(MediaType.APPLICATION_OCTET_STREAM)
   public Response log(@PathParam("id") Long id, byte[] body) {
-    String session = session(null);
-    long offset = parseLogOffset(headers.getHeaderString("X-Cisys-Log-Offset"));
+    String session;
+    long offset;
+    try {
+      session = session(null);
+      offset = parseLogOffset(headers.getHeaderString("X-Cisys-Log-Offset"));
+    } catch (BadRequestException e) {
+      metrics.transferRejected(BuildMetrics.TransferKind.LOG, BuildMetrics.TransferRejection.OTHER);
+      throw e;
+    }
     String sha256 = headers.getHeaderString("X-Cisys-Log-Sha256");
     try {
       BuilderLogUploads.Uploaded uploaded =
@@ -424,24 +432,42 @@ public class BuilderResource {
   @Consumes(MediaType.APPLICATION_OCTET_STREAM)
   public Response artifacts(@PathParam("id") Long id, InputStream body) {
     if (id == null) {
+      metrics.transferRejected(
+          BuildMetrics.TransferKind.ARTIFACT, BuildMetrics.TransferRejection.NOT_OWNER);
       return notFound();
     }
-    String session = session(null);
+    String session;
+    try {
+      session = session(null);
+    } catch (BadRequestException e) {
+      metrics.transferRejected(
+          BuildMetrics.TransferKind.ARTIFACT, BuildMetrics.TransferRejection.OTHER);
+      throw e;
+    }
     try {
       int[] limits =
           QuarkusTransaction.requiringNew()
               .call(() -> new int[] {runner.maxArtifactMib(), runner.maxArtifactFiles()});
+      List<Workflow.Artifact> listed;
+      try {
+        listed = parseArtifacts(headers.getHeaderString("X-Cisys-Artifact-Map"));
+      } catch (RuntimeException e) {
+        metrics.transferRejected(
+            BuildMetrics.TransferKind.ARTIFACT, BuildMetrics.TransferRejection.OTHER);
+        return artifactStoreFailed();
+      }
       List<String> notes = new java.util.ArrayList<>();
       ArtifactArchive.Result result =
           artifacts.storeOwned(
               id,
               builderContext.id(),
               session,
-              parseArtifacts(headers.getHeaderString("X-Cisys-Artifact-Map")),
+              listed,
               body,
               limits[0] * 1024L * 1024L,
               limits[1],
               notes::add);
+      metrics.transferAccepted(BuildMetrics.TransferKind.ARTIFACT, result.bytes());
       // The agent logs these, so a remote build's truncation and damage markers are exactly the
       // local executor's.
       return Response.ok(
@@ -456,21 +482,32 @@ public class BuilderResource {
                   notes))
           .build();
     } catch (BuildArtifacts.NotFound e) {
+      metrics.transferRejected(
+          BuildMetrics.TransferKind.ARTIFACT, BuildMetrics.TransferRejection.NOT_OWNER);
       return notFound();
     } catch (BuildArtifacts.SessionMismatch e) {
+      metrics.transferRejected(
+          BuildMetrics.TransferKind.ARTIFACT, BuildMetrics.TransferRejection.NOT_OWNER);
       return sessionMismatch();
     } catch (BuildArtifacts.AlreadyStored e) {
+      metrics.transferRejected(
+          BuildMetrics.TransferKind.ARTIFACT, BuildMetrics.TransferRejection.OTHER);
       return Response.status(409)
           .type(MediaType.APPLICATION_JSON)
           .entity(Map.of("error", "The build already has an artifact archive"))
           .build();
     } catch (RuntimeException e) {
+      metrics.transferFailed(BuildMetrics.TransferKind.ARTIFACT);
       // The build result never changes because an upload failed; the agent only logs it.
-      return Response.status(400)
-          .type(MediaType.APPLICATION_JSON)
-          .entity(Map.of("error", "The artifact archive could not be stored"))
-          .build();
+      return artifactStoreFailed();
     }
+  }
+
+  private static Response artifactStoreFailed() {
+    return Response.status(400)
+        .type(MediaType.APPLICATION_JSON)
+        .entity(Map.of("error", "The artifact archive could not be stored"))
+        .build();
   }
 
   private static final tools.jackson.databind.json.JsonMapper JSON =

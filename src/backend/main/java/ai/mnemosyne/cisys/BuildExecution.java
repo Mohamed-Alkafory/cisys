@@ -9,6 +9,7 @@
 package ai.mnemosyne.cisys;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -24,7 +25,38 @@ record BuildExecution(
     ReportRunner reports,
     ArtifactCollector artifacts,
     BuildNetwork network,
-    BooleanSupplier available) {
+    BooleanSupplier available,
+    PhaseObserver phases) {
+
+  /** Observable phases of backend-local build execution. Labels are fixed and bounded. */
+  enum Phase {
+    WORKSPACE_PREPARE("workspace.prepare"),
+    CACHE_RESTORE("cache.restore"),
+    IMAGE_BUILD("image.build"),
+    CONTAINER_RUN("container.run"),
+    ARTIFACTS_COLLECT("artifacts.collect"),
+    REPORTS_RUN("reports.run"),
+    CACHE_SAVE("cache.save"),
+    CLEANUP("cleanup");
+
+    private final String label;
+
+    Phase(String label) {
+      this.label = label;
+    }
+
+    String label() {
+      return label;
+    }
+  }
+
+  /** Receives one timing sample per local phase attempt; failures must not affect the build. */
+  interface PhaseObserver {
+    PhaseObserver NOOP = (phase, success, duration) -> {};
+
+    void record(Phase phase, boolean success, Duration duration);
+  }
+
   interface LogFactory {
     BuildLog open(long buildId);
   }

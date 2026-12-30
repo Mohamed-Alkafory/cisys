@@ -82,7 +82,9 @@ class HealthEndpointTest {
         .statusCode(200)
         .contentType(startsWith("text/plain"))
         .body(containsString("# HELP"))
-        .body(containsString("http_server_requests"));
+        .body(containsString("http_server_requests"))
+        .body(containsString("cisys_builds_queued"))
+        .body(containsString("cisys_metrics_snapshot_age_seconds"));
   }
 
   /**

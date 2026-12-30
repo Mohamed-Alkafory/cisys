@@ -51,6 +51,7 @@ public class BuilderControlPlane {
   @Inject NotificationService notifications;
   @Inject SourceArchiveService sourceArchives;
   @Inject BuildRunner runner;
+  @Inject BuildMetrics metrics;
 
   /** Test seams. */
   volatile Runnable claimUpdateHook;
@@ -186,18 +187,19 @@ public class BuilderControlPlane {
     }
     // One builder update covers new and existing sessions, so a concurrent revoke sees a single
     // conditional row update no matter which claim path ran.
-    int updated =
+    @SuppressWarnings("unchecked")
+    List<Object> updatedStatuses =
         em.createNativeQuery(
                 "update builder set activesession = ?1, sessionheartbeatat = now(),"
                     + " lastseenat = now(),"
                     + " status = case when status = 'OFFLINE' then 'ONLINE' else status end,"
                     + " slots = coalesce(?2, slots)"
-                    + " where id = ?3 and status <> 'REVOKED'")
+                    + " where id = ?3 and status <> 'REVOKED' returning status")
             .setParameter(1, session)
             .setParameter(2, slots)
             .setParameter(3, builderId)
-            .executeUpdate();
-    if (updated == 0) {
+            .getResultList();
+    if (updatedStatuses.isEmpty()) {
       // Revoke committed after our claim UPDATE; the build-fail update in revoke could not see
       // this transaction's uncommitted claim, so fail the builds we just took. Throwing here
       // would roll that compensation back with the rest of the transaction, so return an empty
@@ -205,6 +207,19 @@ public class BuilderControlPlane {
       // credential.
       revokeClaimedBuilds(em, builderId, session, touched);
       return new ClaimResult(List.of(), List.of());
+    }
+    if (metrics != null) {
+      String updatedStatus = String.valueOf(updatedStatuses.get(0));
+      if (builder.status == Builder.Status.OFFLINE
+          && Builder.Status.ONLINE.name().equals(updatedStatus)) {
+        metrics.builderStatusTransitionAfterCommit(Builder.Status.OFFLINE, Builder.Status.ONLINE);
+      }
+      if (newSession) {
+        metrics.builderEventAfterCommit(BuildMetrics.BuilderEvent.TAKEOVER);
+      }
+      for (Job job : jobs) {
+        recordClaimMetric(em, job);
+      }
     }
     return new ClaimResult(List.copyOf(jobs), List.copyOf(kill));
   }
@@ -234,7 +249,11 @@ public class BuilderControlPlane {
     if (hook != null) {
       hook.run();
     }
-    return new HeartbeatResult(String.valueOf(row[0]), toInstant(row[1]), leaseSeconds, builderId);
+    if (metrics != null) {
+      metrics.heartbeatAfterCommit();
+    }
+    return new HeartbeatResult(
+        String.valueOf(row[0]), BuildMetrics.toInstant(row[1]), leaseSeconds, builderId);
   }
 
   /** Clears the active session when the agent shuts down cleanly and has no running builds. */
@@ -250,6 +269,9 @@ public class BuilderControlPlane {
             .setParameter(1, builderId)
             .setParameter(2, session)
             .executeUpdate();
+    if (changed == 1 && metrics != null) {
+      metrics.builderEventAfterCommit(BuildMetrics.BuilderEvent.RELEASED);
+    }
     return changed == 1;
   }
 
@@ -293,7 +315,8 @@ public class BuilderControlPlane {
                 .setParameter(1, buildId)
                 .getSingleResult();
     return new LeaseOutcome(
-        WriteResult.OK, new LeaseResult(Boolean.TRUE.equals(row[0]), toInstant(row[1])));
+        WriteResult.OK,
+        new LeaseResult(Boolean.TRUE.equals(row[0]), BuildMetrics.toInstant(row[1])));
   }
 
   /**
@@ -343,7 +366,8 @@ public class BuilderControlPlane {
       String image,
       String dockerfile) {
     EntityManager em = Build.getEntityManager();
-    int changed =
+    @SuppressWarnings("unchecked")
+    List<Object[]> updated =
         em.createNativeQuery(
                 "update build set"
                     + " status = case when cancelrequested then 'CANCELLED' else ?1 end,"
@@ -357,7 +381,8 @@ public class BuilderControlPlane {
                     + " dockerfile = coalesce(?12, dockerfile),"
                     + " finishedat = now()"
                     + " where id = ?6 and ownerid = ?7 and ownersession = ?8"
-                    + " and location = 'REMOTE' and status = 'RUNNING'")
+                    + " and location = 'REMOTE' and status = 'RUNNING'"
+                    + " returning status, location, trigger, startedat, finishedat")
             .setParameter(1, status.name())
             .setParameter(2, exitCode)
             .setParameter(3, imageDigest)
@@ -370,13 +395,16 @@ public class BuilderControlPlane {
             .setParameter(10, workflow)
             .setParameter(11, image)
             .setParameter(12, dockerfile)
-            .executeUpdate();
-    WriteResult result = writeResult(em, buildId, builderId, session, changed);
+            .getResultList();
+    WriteResult result = writeResult(em, buildId, builderId, session, updated.size());
     if (result != WriteResult.OK) {
       return result;
     }
     WebhookService.enqueue(buildId);
     notifications.enqueueBuildFinished(buildId);
+    if (!updated.isEmpty()) {
+      BuildMetrics.completedAfterCommit(metrics, updated.get(0), 0);
+    }
     return WriteResult.OK;
   }
 
@@ -415,7 +443,8 @@ public class BuilderControlPlane {
   }
 
   private List<Long> takeover(EntityManager em, long builderId, String previous, String session) {
-    List<Number> failed =
+    @SuppressWarnings("unchecked")
+    List<Object[]> failed =
         em.createNativeQuery(
                 "update build set"
                     + " status = case when cancelrequested then 'CANCELLED' else 'FAILED' end,"
@@ -423,12 +452,12 @@ public class BuilderControlPlane {
                     + " finishedat = now()"
                     + " where ownerid = ?2 and ownersession = ?3 and location = 'REMOTE'"
                     + " and status = 'RUNNING' and executionackedat is not null"
-                    + " returning id")
+                    + " returning id, status, location, trigger, startedat, finishedat")
             .setParameter(1, RESTARTED)
             .setParameter(2, builderId)
             .setParameter(3, previous)
             .getResultList();
-    terminalSideEffects(failed);
+    terminalSideEffects(failed, BuildMetrics.Termination.BUILDER_RESTARTED);
     List<Number> reassigned =
         em.createNativeQuery(
                 "update build set ownersession = ?1,"
@@ -449,7 +478,8 @@ public class BuilderControlPlane {
     if (touched.isEmpty()) {
       return;
     }
-    List<Number> failed =
+    @SuppressWarnings("unchecked")
+    List<Object[]> failed =
         em.createNativeQuery(
                 "update build set"
                     + " status = case when cancelrequested then 'CANCELLED' else 'FAILED' end,"
@@ -459,11 +489,11 @@ public class BuilderControlPlane {
                     + " where ownerid = ?1 and ownersession = ?2 and location = 'REMOTE'"
                     + " and status = 'RUNNING' and id in ("
                     + notIn(touched)
-                    + ") returning id")
+                    + ") returning id, status, location, trigger, startedat, finishedat")
             .setParameter(1, builderId)
             .setParameter(2, session)
             .getResultList();
-    terminalSideEffects(failed);
+    terminalSideEffects(failed, BuildMetrics.Termination.BUILDER_REVOKED);
   }
 
   private void failAckedMissing(
@@ -478,23 +508,46 @@ public class BuilderControlPlane {
             + " and status = 'RUNNING' and executionackedat is not null"
             + " and leaseexpiresat is not null and leaseexpiresat < now()"
             + (notIn.isEmpty() ? "" : " and id not in (" + notIn + ")")
-            + " returning id";
+            + " returning id, status, location, trigger, startedat, finishedat";
     @SuppressWarnings("unchecked")
-    List<Number> failed =
+    List<Object[]> failed =
         em.createNativeQuery(sql)
             .setParameter(1, RESTARTED)
             .setParameter(2, builderId)
             .setParameter(3, session)
             .getResultList();
-    terminalSideEffects(failed);
+    terminalSideEffects(failed, BuildMetrics.Termination.BUILDER_RESTARTED);
   }
 
-  private void terminalSideEffects(List<?> ids) {
-    for (Object raw : ids) {
-      long id = ((Number) raw).longValue();
+  private void recordClaimMetric(EntityManager em, Job job) {
+    if (job.replayed()) {
+      metrics.claimedAfterCommit(Build.Location.REMOTE, null, BuildMetrics.Claim.REPLAYED, null);
+      return;
+    }
+    Object[] row =
+        (Object[])
+            em.createNativeQuery(
+                    "select trigger, location, requestedat, startedat from build where id = ?1")
+                .setParameter(1, job.buildId())
+                .getSingleResult();
+    metrics.claimedAfterCommit(
+        Build.Location.valueOf(String.valueOf(row[1])),
+        Build.Trigger.valueOf(String.valueOf(row[0])),
+        BuildMetrics.Claim.CLAIMED,
+        BuildMetrics.durationBetween(
+            BuildMetrics.toInstant(row[2]), BuildMetrics.toInstant(row[3])));
+  }
+
+  private void terminalSideEffects(List<Object[]> rows, BuildMetrics.Termination reason) {
+    for (Object[] row : rows) {
+      long id = ((Number) row[0]).longValue();
       WebhookService.enqueue(id);
       notifications.enqueueBuildFinished(id);
       sourceArchives.deleteAfterCommit(id);
+      if (metrics != null) {
+        BuildMetrics.completedAfterCommit(metrics, row, 1);
+        metrics.terminationAfterCommit(reason);
+      }
     }
   }
 
@@ -648,20 +701,7 @@ public class BuilderControlPlane {
   }
 
   private static Instant dbNow(EntityManager em) {
-    return toInstant(em.createNativeQuery("select now()").getSingleResult());
-  }
-
-  private static Instant toInstant(Object value) {
-    if (value == null) {
-      return null;
-    }
-    if (value instanceof Instant instant) {
-      return instant;
-    }
-    if (value instanceof java.time.OffsetDateTime offset) {
-      return offset.toInstant();
-    }
-    return ((java.sql.Timestamp) value).toInstant();
+    return BuildMetrics.toInstant(em.createNativeQuery("select now()").getSingleResult());
   }
 
   private static void advisoryLock(EntityManager em, long builderId) {

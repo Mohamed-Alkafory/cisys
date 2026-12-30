@@ -189,6 +189,8 @@ ALTER TABLE build ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false
 -- Phase 2: a build knows where it runs, and a REMOTE build carries its owner, agent session,
 -- acknowledgement and lease. executionackedat separates CLAIMED (null) from EXECUTING (set).
 ALTER TABLE build ADD COLUMN IF NOT EXISTS location character varying(10) NOT NULL DEFAULT 'LOCAL';
+-- Gauge refreshes group active RUNNING builds by location without scanning terminal history.
+CREATE INDEX IF NOT EXISTS build_running_location ON build (location) WHERE status = 'RUNNING';
 ALTER TABLE build ADD COLUMN IF NOT EXISTS ownerid bigint;
 ALTER TABLE build ADD COLUMN IF NOT EXISTS ownersession character varying(64);
 ALTER TABLE build ADD COLUMN IF NOT EXISTS executionackedat timestamp(6) with time zone;
