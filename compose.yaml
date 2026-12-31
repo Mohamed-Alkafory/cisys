@@ -1,7 +1,7 @@
 name: cisys
 services:
   postgres:
-    image: postgres:19
+    image: docker.io/library/postgres:19
     container_name: cisys-postgres
     environment:
       POSTGRES_DB: cisys
@@ -17,7 +17,8 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
       KC_SPI_THEME__DEFAULT: cisys
-    ports: ["127.0.0.1:9180:8080"]
+      KC_PROXY_HEADERS: xforwarded
+    ports: ["9180:8080"]
     volumes:
       - ./contrib/keycloak/realm.json:/opt/keycloak/data/import/cisys-realm.json:ro,z
       - ./contrib/keycloak/themes/cisys:/opt/keycloak/themes/cisys:ro,z

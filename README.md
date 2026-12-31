@@ -118,11 +118,12 @@ The configuration is defined in `src/backend/main/resources/application.properti
 
 ### Ports
 
-The local setup uses the following ports. All of them are bound to the loopback interface. They are 1000 above the ports of [billetsys](https://github.com/mnemosyne-systems/billetsys), so both can run on the same machine; the management interface keeps `9000`, which billetsys does not use.
+The local setup uses the following ports. The frontend, the backend API and Keycloak listen on all interfaces; the management interface and PostgreSQL are bound to the loopback interface. They are 1000 above the ports of [billetsys](https://github.com/mnemosyne-systems/billetsys), so both can run on the same machine; the management interface keeps `9000`, which billetsys does not use.
 
 | Port   | Service             | Address                 | Started by                     |
 | :----- | :------------------ | :---------------------- | :----------------------------- |
 | `6173` | Frontend            | <http://localhost:6173> | `make run`                     |
+| `6443` | Frontend over HTTPS | `https://<address>:6443` | `make run`                     |
 | `9080` | Backend API         | <http://localhost:9080> | `make run`                     |
 | `9000` | Management          | <http://localhost:9000> | `make run`                     |
 | `9180` | Keycloak            | <http://localhost:9180> | `make platform-start`          |
@@ -130,6 +131,20 @@ The local setup uses the following ports. All of them are bound to the loopback 
 | `6005` | Java debugger       | `localhost:6005`        | `make run` (development mode)  |
 
 Open the application on port `6173`.
+
+### Signing in from another machine
+
+Browsers only allow the Keycloak sign-in over HTTPS or on `localhost`. From another machine, open `https://<address>:6443` and accept the self-signed certificate; pages opened on port `6173` redirect there. The backend API and Keycloak's sign-in pages are served on the same address. The certificate is created with `openssl` on the first start, in `src/frontend/node_modules/.https`.
+
+To use a host name instead of an IP address, add it to `src/frontend/.env`, separating several names with commas:
+
+```sh
+CISYS_ALLOWED_HOSTS=myhost
+```
+
+Keycloak imports `contrib/keycloak/realm.json` only into an empty data volume. A realm imported before this was added needs `/*` under **Valid redirect URIs** and `+` under **Valid post logout redirect URIs** on the `cisys-ui` client. Run `make platform-stop` and `make platform-start` once as well.
+
+The development passwords are public, so only run this on a trusted network.
 
 ### Test accounts
 

@@ -11,6 +11,7 @@ It needs Java 25 or later, Maven, Node.js 24 and npm, and Docker Compose or Podm
 In development the services listen on
 
 * `http://localhost:6173` - the frontend (Vite)
+* `https://<address>:6443` - the frontend for other machines, with a self-signed certificate
 * `http://localhost:9080` - the backend API, with a Java debugger on port 6005
 * `http://localhost:9180` - Keycloak
 * `127.0.0.1:6432` - PostgreSQL, database, user and password `cisys`

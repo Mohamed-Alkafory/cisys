@@ -61,7 +61,7 @@ docker compose up -d
 (or `podman compose up -d`). The `compose.yaml` file starts:
 
 - `postgres` (container `cisys-postgres`, PostgreSQL 19) on `127.0.0.1:6432`, database, user and password `cisys`
-- `keycloak` (container `cisys-keycloak`, Keycloak 26.8.4, `start-dev`) on `http://localhost:9180`, importing `contrib/keycloak/realm.json`
+- `keycloak` (container `cisys-keycloak`, Keycloak 26.8.4, `start-dev`) on `http://localhost:9180`, listening on all interfaces, importing `contrib/keycloak/realm.json`
 
 Wait for Keycloak to become available before using the application. The realm is imported only on the first start; existing Keycloak data is not overwritten. To recreate the local development data, run `make reset` (this deletes the local databases).
 
@@ -91,7 +91,7 @@ When cisys shuts down it signs all users out of the `cisys` realm through the `c
 mvn quarkus:dev
 ```
 
-The backend listens on <http://localhost:9080>. The Quarkus configuration is in `src/backend/main/resources/application.properties`.
+The backend listens on <http://localhost:9080>, in development on all interfaces. The Quarkus configuration is in `src/backend/main/resources/application.properties`.
 
 It also serves the monitoring endpoints of the Quarkus health and metrics extensions on the management interface, a separate HTTP server on <http://localhost:9000>:
 

@@ -101,6 +101,10 @@
   function load() {
     var source = document.querySelector('[data-cisys-api]');
     var api = source ? source.getAttribute('data-cisys-api') : null;
+    // Other machines reach Keycloak and cisys on one https address.
+    if (window.location.protocol === 'https:' && /^http:\/\/localhost(:|\/|$)/.test(api || '')) {
+      api = window.location.origin;
+    }
     setUpTitle(api);
     applyName(stored);
     if (!api || !window.fetch) {
