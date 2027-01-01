@@ -26,7 +26,9 @@ sudo tar -xzf cisys-<version>-linux-$(uname -m).tar.gz -C /opt/cisys --strip-com
 cd /opt/cisys
 ```
 
-The bundle holds the native binary `bin/cisys`, `bin/cisys-admin`, the frontend in `deploy/frontend` and the rest of `deploy/`. The commands below run in `/opt/cisys`.
+The archive entries are owned by `root`, and `/opt/cisys` should stay owned by `root`. The service only needs to read the files; a root-owned directory prevents the `cisys` user from replacing the binary or deployment files.
+
+The bundle holds the native binary `bin/cisys`, `bin/cisys-admin`, the frontend in `deploy/frontend`, the rest of `deploy/`, and the Keycloak theme in `contrib/keycloak/themes/cisys`. The commands below run in `/opt/cisys`.
 
 To build the bundle from a Git checkout instead, with JDK 25, Maven, Node.js 24 and Podman or Docker, run `make bundle` and unpack `target/cisys-<version>-linux-<arch>.tar.gz` the same way. The **Building** chapter has the details.
 

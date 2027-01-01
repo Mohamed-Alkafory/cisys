@@ -37,5 +37,5 @@ cp -r src/frontend/dist "$out/deploy/frontend"
 cp -r contrib/keycloak/themes/cisys "$out/contrib/keycloak/themes/cisys"
 cp LICENSE README.md "$out/"
 
-tar -C target -czf "$out.tar.gz" "$name"
+tar --owner=0 --group=0 --numeric-owner -C target -czf "$out.tar.gz" "$name"
 echo "$out.tar.gz"
